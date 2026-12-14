@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#0b0f14" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+<link rel="apple-touch-icon" href="/icons/icon-180.png" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Gemini Live" />
+<title>Gemini Live</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b0f14;
+    --panel: #121821;
+    --line: #243040;
+    --text: #e8eef7;
+    --muted: #8fa1b8;
+    --green: #2fbf71;
+    --red: #e05252;
+    --blue: #5aa9ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    overflow: hidden;
+    background: radial-gradient(120% 80% at 50% 0%, #14202d 0%, var(--bg) 55%);
+    color: var(--text);
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main {
+    height: 100%;
+    container-type: size;
+    max-width: 760px;
+    margin: 0 auto;
+    padding: max(10px, env(safe-area-inset-top)) 12px max(10px, env(safe-area-inset-bottom));
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow: hidden;
+  }
+  header { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  h1 { margin: 0; font-size: 20px; letter-spacing: .2px; }
+  h1 span { color: var(--blue); }
+  .ver { color: var(--muted); font-size: 11px; margin-left: 6px; }
+  .status {
+    font-size: 13px;
+    padding: 6px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .status.live { color: var(--green); border-color: #1d5c39; background: #0f2418; }
+  .status.speaking { color: var(--blue); border-color: #1e4166; background: #0e1c2c; }
+  .status.error { color: var(--red); border-color: #5c2020; background: #241010; }
+
+  .transcript {
+    flex: 1 1 auto;
+    min-height: 0;
+    background: linear-gradient(180deg, var(--panel), #0e141c);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    padding: 14px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    scrollbar-width: thin;
+  }
+  .hint { color: var(--muted); text-align: center; margin: auto; padding: 20px; }
+  .line { display: grid; grid-template-columns: 64px 1fr; gap: 10px; }
+  .who { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding-top: 3px; }
+  .line.user .who { color: var(--green); }
+  .line.model .who { color: var(--blue); }
+  .line.tool .who { color: #e0b45a; }
+  .line.tool .what a {
+    color: #8fc7ff;
+    display: inline-block;
+    padding: 7px 12px;
+    margin: 2px 0;
+    background: #16283d;
+    border: 1px solid #2a4a6b;
+    border-radius: 999px;
+    text-decoration: none;
+  }
+  .line.tool .what a:active { background: #1e3a5c; }
+  .what { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+  .dock { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; }
+  .minibar {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr 1fr;
+    gap: 6px;
+    align-items: center;
+    background: rgba(11, 18, 26, .97);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 6px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, .35);
+  }
+  body.live-on .minibar { border-color: #1d5c39; }
+  .wave {
+    width: 96px;
+    text-align: center;
+    border: 1px solid rgba(47, 191, 113, .25);
+    background: #08130d;
+    border-radius: 999px;
+    padding: 3px 8px 1px;
+  }
+  body.live-on .wave { border-color: #2fbf71; box-shadow: 0 0 10px rgba(47, 191, 113, .35); }
+  .wave canvas { display: block; width: 100%; height: 24px; }
+  .wave span { display: block; font-size: 9px; line-height: 1.2; color: var(--muted); }
+  body.live-on .wave span { color: var(--green); }
+  .vol-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 6px;
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .vol-row input { flex: 1; accent-color: var(--green); height: 22px; margin: 0; }
+  .vol-row #vol-label { min-width: 34px; text-align: right; color: var(--green); }
+  .live-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    color: var(--muted);
+    font-size: 11px;
+    padding: 0 4px;
+  }
+  .mini {
+    appearance: none;
+    border: 1px solid var(--line);
+    background: #162230;
+    color: var(--muted);
+    border-radius: 8px;
+    padding: 2px 9px;
+    font-size: 11px;
+  }
+
+  .mb {
+    appearance: none;
+    border: 0;
+    border-radius: 999px;
+    padding: 11px 6px;
+    font-size: 14px;
+    font-weight: 650;
+    color: #06110b;
+    background: var(--green);
+    touch-action: manipulation;
+  }
+  .mb:active { transform: translateY(1px); }
+  .mb.secondary { background: #223041; color: var(--text); }
+  .mb.danger { background: #3a1a1e; color: #ffb4b4; }
+  .mb:disabled { opacity: .4; }
+  .mb.call:disabled { opacity: 1; background: #14532d; color: #7ee2ae; }
+
+  .extras { display: none; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .extras button { padding: 10px; font-size: 14px; font-weight: 600; border-radius: 13px; }
+  body.debug .extras { display: grid; }
+
+  .error { color: #ffb4b4; font-size: 13px; margin: 0; text-align: center; }
+  .error:empty { display: none; }
+
+  .debug {
+    display: none;
+    margin: 0;
+    max-height: 28vh;
+    overflow: auto;
+    font: 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: #7f93ab;
+    background: rgba(10, 15, 21, .96);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 8px 10px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  body.debug .debug {
+    display: block;
+    position: fixed;
+    left: 10px;
+    right: 10px;
+    bottom: calc(150px + env(safe-area-inset-bottom));
+    z-index: 20;
+  }
+
+  /* Compact mode: voice pane as a small strip in Samsung split-screen.
+     Container queries respond to the actual pane size in split-screen. */
+  @media (max-height: 430px) {
+    main { gap: 6px; padding-top: 6px; }
+    header h1 { font-size: 15px; }
+    .ver { display: none; }
+    .status { font-size: 11px; padding: 4px 8px; }
+    .transcript { padding: 10px; }
+    .hint { padding: 8px; font-size: 13px; }
+    .live-meta { display: none; }
+    .mb { padding: 9px 4px; font-size: 13px; }
+    .error { font-size: 11px; }
+  }
+  @media (max-height: 300px) {
+    .transcript { padding: 8px 10px; font-size: 12.5px; gap: 4px; }
+    .line { grid-template-columns: 52px 1fr; gap: 6px; }
+    .who { font-size: 10px; }
+    .hint { padding: 6px; font-size: 12px; }
+    .wave canvas { height: 18px; }
+  }
+  @container (max-height: 430px) {
+    main { gap: 6px; padding-top: 6px; }
+    header h1 { font-size: 15px; }
+    .ver { display: none; }
+    .status { font-size: 11px; padding: 4px 8px; }
+    .transcript { padding: 10px; }
+    .hint { padding: 8px; font-size: 13px; }
+    .live-meta { display: none; }
+    .mb { padding: 9px 4px; font-size: 13px; }
+    .error { font-size: 11px; }
+  }
+  @container (max-height: 300px) {
+    .transcript { padding: 8px 10px; font-size: 12.5px; gap: 4px; }
+    .line { grid-template-columns: 52px 1fr; gap: 6px; }
+    .who { font-size: 10px; }
+    .hint { padding: 6px; font-size: 12px; }
+    .wave canvas { height: 18px; }
+    header h1 { font-size: 13px; }
+    .mb { padding: 8px 2px; font-size: 12px; }
+    .wave span { display: none; }
+  }
+  @container (max-height: 180px) {
+    header { display: none; }
+    .wave canvas { height: 14px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Gemini <span>Live</span><span class="ver">v22</span></h1>
+    <div id="status" class="status">Ready</div>
+  </header>
+
+  <section id="transcript" class="transcript" aria-live="polite">
+    <p class="hint">Tap Call, allow the microphone, then talk. Ask it to open Google Maps, or ask OpenCode about your project and past chats. It can’t edit code unless you ask it to.</p>
+  </section>
+
+  <div class="dock">
+    <div id="controls" class="minibar">
+      <button id="call" class="mb call" type="button">📞 Call</button>
+      <div class="wave" id="wavewrap">
+        <canvas id="scope" width="240" height="64" aria-label="Microphone level"></canvas>
+        <span id="mic-label">Mic off</span>
+      </div>
+      <button id="mute" class="mb secondary" type="button" disabled>Mute</button>
+      <button id="end" class="mb danger" type="button" disabled>End</button>
+    </div>
+    <div class="vol-row"><span aria-hidden="true">🔊</span><input id="vol" type="range" min="0" max="100" step="5" value="50" aria-label="Playback volume" /><span id="vol-label">50%</span></div>
+    <div class="live-meta"><button id="beep" class="mini" type="button">Test sound</button><span></span><span id="sent-label"></span></div>
+
+    <div id="extras" class="extras" hidden>
+      <button id="test" class="secondary">Test reply</button>
+      <button id="done" class="secondary">Done talking</button>
+    </div>
+
+    <p id="error" class="error"></p>
+  </div>
+
+  <pre id="debug" class="debug"></pre>
+</main>
+<script src="/app.js?v=22"></script>
+</body>
+</html>

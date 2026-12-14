@@ -1,0 +1,63 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# Install my_voiceCode into a Termux home directory.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DEST="$HOME/.local/share/opencode-voice"
+PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
+BIN="$PREFIX/bin"
+
+echo "Installing my_voiceCode..."
+mkdir -p "$DEST/icons" "$BIN" "$HOME/.config/opencode/plugins" "$HOME/.termux/boot"
+
+install -m 644 "$ROOT/index.html" "$ROOT/app.js" "$ROOT/sw.js" "$ROOT/manifest.webmanifest" "$DEST/"
+install -m 755 "$ROOT/server.py" "$DEST/server.py"
+install -m 644 "$ROOT/icons/"*.png "$ROOT/icons/generate.py" "$DEST/icons/"
+
+install -m 755 \
+  "$ROOT/scripts/voice" \
+  "$ROOT/scripts/voice-web" \
+  "$ROOT/scripts/voice-web-stop" \
+  "$ROOT/scripts/tts-on" \
+  "$ROOT/scripts/tts-off" \
+  "$BIN/"
+install -m 755 "$ROOT/scripts/termux-boot-voice-web.sh" "$HOME/.termux/boot/voice-web.sh"
+
+PLUGIN="$HOME/.config/opencode/plugins/tts.ts"
+if [ -f "$PLUGIN" ] && ! cmp -s "$ROOT/opencode/plugins/tts.ts" "$PLUGIN"; then
+  cp "$PLUGIN" "$PLUGIN.bak.$(date +%s)"
+  echo "Backed up the existing TTS plugin."
+fi
+install -m 644 "$ROOT/opencode/plugins/tts.ts" "$PLUGIN"
+
+CONFIG="$HOME/.config/opencode/opencode.json"
+if [ ! -f "$CONFIG" ]; then
+  install -m 644 "$ROOT/opencode/opencode.json.example" "$CONFIG"
+  echo "Created $CONFIG (adjust the model if needed)."
+else
+  echo "Keeping existing $CONFIG."
+fi
+
+missing=()
+for cmd in python curl opencode termux-speech-to-text termux-open-url termux-notification aapt2; do
+  command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
+done
+if [ ${#missing[@]} -gt 0 ]; then
+  echo
+  echo "Missing commands: ${missing[*]}"
+  echo "Install with: pkg install python aapt2 termux-api curl"
+fi
+
+echo
+echo "Installed:"
+echo "  app:      $DEST"
+echo "  helpers:  $BIN/{voice,voice-web,voice-web-stop,tts-on,tts-off}"
+echo "  plugin:   $PLUGIN"
+echo "  boot:     $HOME/.termux/boot/voice-web.sh"
+echo
+echo "Next:"
+echo "  1. Connect Google in OpenCode: /connect -> Google -> Gemini API key"
+echo "  2. Run: voice-web"
+echo "  3. Install the PWA from the browser menu"
+echo
+echo "Open Termux:Boot once if you want auto-start after reboot."

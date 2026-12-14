@@ -1,0 +1,24 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# Stop the detached Gemini Live voice bridge.
+set -u
+
+DIR="$HOME/.local/share/opencode-voice"
+PIDFILE="$DIR/server.pid"
+
+if [ -f "$PIDFILE" ]; then
+  PID="$(cat "$PIDFILE" 2>/dev/null || true)"
+  if [ -n "${PID:-}" ] && kill -0 "$PID" 2>/dev/null; then
+    kill "$PID" 2>/dev/null || true
+    echo "Stopped Gemini Live (pid $PID)."
+  fi
+  rm -f "$PIDFILE"
+fi
+
+for pid in $(pgrep -f 'python server.py' 2>/dev/null || true); do
+  if [ "$(readlink "/proc/$pid/cwd" 2>/dev/null || true)" = "$DIR" ]; then
+    kill "$pid" 2>/dev/null || true
+  fi
+done
+
+termux-wake-unlock >/dev/null 2>&1 || true
+echo "Gemini Live stopped."

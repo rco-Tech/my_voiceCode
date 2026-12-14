@@ -1,0 +1,25 @@
+# Runtime state
+server.log
+server.pid
+launcher-cache.json
+tts.log
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Local config (may contain secrets)
+opencode.json
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key

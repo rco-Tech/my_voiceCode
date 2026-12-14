@@ -1,0 +1,209 @@
+# my_voiceCode
+
+Realtime **Gemini Live voice** for [OpenCode](https://opencode.ai) on Android/Termux — with a local PWA, a split-screen mini bar, and tools that can drive Google Maps, apps, and your active OpenCode chat.
+
+<p align="center">
+  <img src="icons/icon-192.png" width="120" alt="Gemini Live icon" />
+</p>
+
+## Features
+
+- **Realtime voice conversation** with Gemini 3.8 Live over a server-brokered WebSocket session.
+- **Installable PWA** with a home-screen icon, dark UI, waveform, and a compact split-screen mode.
+- **Split-screen friendly**: a fixed mini bar (`Call · wave · Mute · End`) survives Samsung split-screen; the transcript auto-scrolls and stays scrollable.
+- **Voice tools**
+  - `ask_opencode` — sends a request to your active OpenCode chat and speaks its reply.
+  - `open_maps` — sends a Google Maps route to a destination.
+  - `open_url` — opens an http(s) link.
+  - `open_app` — launches an installed Android app by name or package.
+- **Notification controls** — Mute / End from the notification shade while a call runs.
+- **Optional TTS plugin** — OpenCode chat replies can be spoken in the terminal, automatically muted during voice calls.
+- **Local only** — the bridge binds to `127.0.0.1`; the Gemini key never enters the browser or this repository.
+
+## Architecture
+
+```text
+┌──────────────────────────── Browser (PWA) ────────────────────────────┐
+│ index.html / app.js / sw.js                                           │
+│  • PCM16 mic → Google Live WebSocket (WSS)                            │
+│  • receives PCM16 24 kHz audio + transcriptions                       │
+│  • tool calls → POST /ask, /open-maps, /open-app, /open-url           │
+└────────────────────────────────┬──────────────────────────────────────┘
+                                 │ localhost:8787
+┌────────────────────────────────▼──────────────────────────────────────┐
+│ server.py — Python bridge (127.0.0.1 only)                            │
+│  • POST /session  → opencode api …/voice/session (ephemeral token)    │
+│  • POST /ask      → OpenCode prompt + wait API                        │
+│  • POST /open-*   → Android intents / aapt2 launcher lookup           │
+│  • /state, /call  → notification controls + TTS mute marker          │
+└────────────────────────────────┬──────────────────────────────────────┘
+                                 │ opencode CLI / local service
+┌────────────────────────────────▼──────────────────────────────────────┐
+│ OpenCode server + credentials → Google Gemini Live                    │
+│ Active OpenCode session (project, files, previous chats)              │
+└───────────────────────────────────────────────────────────────────────┘
+```
+
+The browser talks to Google **directly** for audio; the bridge only mints a single-use ephemeral token through OpenCode. No Gemini API key is stored in the web app.
+
+## Requirements
+
+- **Termux** on Android (developed on a Samsung S24 Ultra, Android 14, Termux 0.119).
+- **OpenCode** installed and running.
+- A **Google Gemini API key** connected in OpenCode (`/connect` → Google). The key lives in OpenCode's credential store.
+- Termux packages:
+  - `python` (bridge)
+  - `curl` (health checks)
+  - `aapt2` (finds app launcher activities for `open_app`)
+  - `termux-api` (speech-to-text, TTS, notifications)
+- Optional:
+  - **Termux:Boot** for auto-starting the bridge after reboot.
+  - **Pillow** (`pkg install python-pillow`) only if you want to regenerate icons.
+
+## Quick start
+
+```bash
+git clone https://github.com/rco-Tech/my_voiceCode.git
+cd my_voiceCode
+./install.sh
+```
+
+`install.sh` copies the app to `~/.local/share/opencode-voice`, the helpers to `$PREFIX/bin`, the optional TTS plugin to `~/.config/opencode/plugins/`, and a Termux:Boot script.
+
+Then:
+
+1. Connect Google in OpenCode (if not already):
+   ```text
+   /connect  →  Google  →  Gemini API key
+   ```
+2. Start the voice bridge:
+   ```bash
+   voice-web
+   ```
+   It starts the server detached and opens `http://127.0.0.1:8787`.
+3. Tap **Call**, allow the microphone, and talk.
+4. **Install the PWA**: Chrome menu → *Install app* / *Add to Home screen*; Samsung Internet → *Add page to* → *Home screen*.
+5. **Split screen** (Samsung): open Gemini Live, open Recents, tap the app icon → *Open in split screen view*, choose Maps/Samsung Internet. Save it as an **App pair** for one-tap launching.
+
+## Voice tools
+
+| Tool | What it does | Example |
+| --- | --- | --- |
+| `ask_opencode` | Sends a prompt to the active/latest OpenCode session, waits for the reply, returns it to Gemini | “Ask OpenCode what project I’m working on.” |
+| `open_maps` | Sends a Google Maps driving route to a destination | “Open Google Maps and drive me to Birmingham New Street station.” |
+| `open_url` | Opens an http(s) link in the browser | “Open the BBC website.” |
+| `open_app` | Launches an installed app by name or package | “Open Amazon.” / “Open com.spotify.music.” |
+
+- Maps uses a route URL with `origin=Current+Location` and `dir_action=navigate`; if Maps shows a **route preview**, tap **Start**.
+- App launching resolves the launcher activity from the APK with `aapt2` and caches it in `launcher-cache.json` (ignored by git).
+- Tool calls appear as **TOOL** lines in the transcript with links.
+
+### Android limitations
+
+- Android blocks background apps (Termux) from launching activities, so the automatic app/route launch may need the **tool link tap** in the transcript. The page also pre-opens a helper tab to improve automatic launches.
+- Chrome may open external links as a **Custom Tab sheet** rather than a tab in the split pane; Samsung Internet handles tabs more predictably. Pair the PWA with Samsung Internet in split screen.
+- The voice UI cannot tap/scroll **inside** other apps without an AccessibilityService; `open_app` opens the app’s launcher screen.
+
+## Audio
+
+- Use the in-page **volume slider** (50% = the default 5× boost with compressor). It controls Gemini playback directly and is remembered.
+- Hardware volume keys control Android streams; the call stream can be low and Termux cannot change it. Use the **Test sound** button and raise the volume while it plays.
+- In split-screen/reconnects, Chrome may pause mic capture after a tab switch; the page shows **Paused — tap the page or Call to resume** and auto-resumes when visible.
+
+## Notification controls
+
+While a call is active the bridge posts an ongoing notification:
+
+- **Mute** / **End call** buttons.
+- The page polls `/state` and applies the action; ending from the notification also stops auto-reconnect.
+
+## Optional TTS in OpenCode chat
+
+`install.sh` copies `opencode/plugins/tts.ts` to `~/.config/opencode/plugins/tts.ts`. It speaks final assistant replies in the terminal via `termux-tts-speak`:
+
+```bash
+tts-on    # spoken replies ON
+tts-off   # spoken replies OFF
+```
+
+During a voice call the page creates `~/.config/opencode/voice-call`, and the TTS plugin skips speaking to avoid double audio. Logs: `~/.config/opencode/tts.log`.
+
+Reload OpenCode plugins after installing: `/reload` in the TUI, or:
+
+```bash
+opencode api post /api/location/reload
+```
+
+## Configuration
+
+- **Chat model** (for `ask_opencode` and the `voice` helper): edit `opencode/opencode.json.example` / `~/.config/opencode/opencode.json` and `scripts/voice`, or set `model` in `opencode.json`.
+- **Port**: `VOICE_PORT` (default `8787`) for both the bridge and `voice-web`.
+- **App names**: extend `APP_MAP` in `server.py` with `"name": "package"` entries.
+- **Maps destination**: give a full street address or a specific place name; “Hilton, London” is ambiguous and may show a search card.
+
+## Auto-start
+
+- **Termux:Boot**: `install.sh` places `~/.termux/boot/voice-web.sh`; open the Termux:Boot app once to enable it.
+- Or run `voice-web` once after boot. `voice-web-stop` stops the bridge and releases the wake lock.
+
+## Security & privacy
+
+- The bridge binds to **127.0.0.1**; it is not reachable from other devices.
+- Gemini keys stay in OpenCode's credential store; the bridge requests **single-use ephemeral tokens** for each call.
+- No API keys, tokens, logs, PIDs, or caches are committed (`.gitignore`).
+- `ask_opencode` can make OpenCode edits/run tools according to your OpenCode permissions; the voice assistant is instructed to confirm destructive changes.
+- The helper tab and page only talk to localhost and Google's Live endpoint.
+
+## Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| PWA can’t reach the server | Run `voice-web` in Termux; check `~/.local/share/opencode-voice/server.log`. |
+| “Gemini did not finish setup” | Check network; retry Call. The ephemeral token expires 60 s after creation. |
+| “Microphone paused” | Tap the page or Call; Chrome pauses mic after tab switches. |
+| Maps opens a place card / no route | Use a full address; tap the route link; press Start if a preview appears. |
+| App doesn’t open | Install `aapt2`; ensure the app is in `APP_MAP` or pass its package name. |
+| No audio | Use the volume slider/Test sound; raise the active Android stream. |
+| Links open in a Chrome sheet | Use Samsung Internet in the split pane, or tap the pill link. |
+| OpenCode 502 in `ask_opencode` | The bridge uses the prompt+wait API; check the OpenCode service with `opencode service status`. |
+
+## Project layout
+
+```text
+my_voiceCode/
+├── index.html               # PWA UI
+├── app.js                   # Gemini Live client + tools
+├── sw.js                    # service worker
+├── manifest.webmanifest     # PWA manifest
+├── server.py                # local bridge (127.0.0.1:8787)
+├── icons/                   # app icons + generator
+├── scripts/
+│   ├── voice                # Termux STT → OpenCode
+│   ├── voice-web            # start bridge + open PWA
+│   ├── voice-web-stop       # stop bridge
+│   ├── tts-on / tts-off     # toggle TTS plugin
+│   └── termux-boot-voice-web.sh
+├── opencode/
+│   ├── opencode.json.example
+│   └── plugins/tts.ts
+├── install.sh
+├── LICENSE
+└── README.md
+```
+
+## Development
+
+```bash
+# syntax checks
+python -m py_compile server.py
+node --check app.js
+
+# run from the repo on an alternate port
+VOICE_PORT=8788 python server.py
+```
+
+The PWA is served at `http://127.0.0.1:8788`.
+
+## License
+
+MIT © 2026 rco-Tech

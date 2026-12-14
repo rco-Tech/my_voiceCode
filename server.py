@@ -1,0 +1,754 @@
+#!/data/data/com.termux/files/usr/bin/python
+"""Local Gemini Live voice bridge for OpenCode.
+
+Serves the voice page, mints single-use Gemini sessions, and executes the
+function calls Gemini makes: talking to the active OpenCode session, opening
+Google Maps, and opening links. Binds to localhost only.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import quote
+
+ROOT = Path(__file__).resolve().parent
+PORT = int(os.environ.get("VOICE_PORT", "8787"))
+
+OPENCODE = "opencode"
+OPENCODE_MODEL = "opencode-go/deepseek-v4.1-flash"
+ASK_TIMEOUT = 180
+OPEN_TIMEOUT = 20
+
+SYSTEM_INSTRUCTION = (
+    "You are the realtime voice assistant for OpenCode on the user's Android phone. "
+    "You have tools. Use ask_opencode for anything about the user's project, files, "
+    "code, or past chat history: the OpenCode agent can see the project and search "
+    "past sessions. Use open_app to open an installed app by name (WhatsApp, YouTube, "
+    "Settings, Chrome, and so on) or package name. Use open_maps to start Google Maps "
+    "navigation to a destination. If the destination is not a full street address, ask "
+    "for the street and city before calling it. Use open_url to open an http(s) link in "
+    "the phone browser. If Maps shows a route preview instead of starting navigation, "
+    "tell the user to tap Start. If Maps does not open automatically, tell the user to "
+    "tap the Maps link in the transcript. Keep "
+    "spoken replies brief and conversational. Before asking OpenCode to make "
+    "destructive changes or run risky commands, repeat the request and ask the user "
+    "to confirm. If a tool returns a link, tell the user they can tap it in the "
+    "transcript if the app did not open."
+)
+
+TOOLS = [
+    {
+        "functionDeclarations": [
+            {
+                "name": "ask_opencode",
+                "description": (
+                    "Send a request to the user's active OpenCode coding session and "
+                    "return its final reply. Use this for questions about the project, "
+                    "files, code, or past chat history; the agent can search prior "
+                    "sessions. Also use it to ask OpenCode to make changes."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "request": {
+                            "type": "STRING",
+                            "description": "The request or question for OpenCode.",
+                        }
+                    },
+                    "required": ["request"],
+                },
+            },
+            {
+                "name": "open_maps",
+                "description": (
+                    "Start Google Maps navigation to a destination on the phone. Pass "
+                    "the full address or place name the user gave."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "destination": {
+                            "type": "STRING",
+                            "description": "An address or place name.",
+                        }
+                    },
+                    "required": ["destination"],
+                },
+            },
+            {
+                "name": "open_url",
+                "description": "Open an http(s) URL in the phone's browser.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "url": {
+                            "type": "STRING",
+                            "description": "The http or https URL to open.",
+                        }
+                    },
+                    "required": ["url"],
+                },
+            },
+            {
+                "name": "open_app",
+                "description": (
+                    "Open an installed Android app by name or package name. Use for "
+                    "WhatsApp, YouTube, Settings, Chrome, Spotify, and similar apps."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "app": {
+                            "type": "STRING",
+                            "description": "App name such as WhatsApp, or an Android package name.",
+                        }
+                    },
+                    "required": ["app"],
+                },
+            },
+        ]
+    }
+]
+
+SESSION_PAYLOAD = {
+    "model": "gemini-3.8-live",
+    "session": {
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {
+                "voiceConfig": {
+                    "prebuiltVoiceConfig": {"voiceName": "Puck"}
+                }
+            },
+        },
+        "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
+        "inputAudioTranscription": {},
+        "outputAudioTranscription": {},
+        "realtimeInputConfig": {
+            "automaticActivityDetection": {
+                "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
+                "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
+                "silenceDurationMs": 700,
+                "prefixPaddingMs": 200,
+            }
+        },
+        "tools": TOOLS,
+    },
+    "transport": {"type": "websocket"},
+}
+
+
+def run_cmd(command, timeout, cwd=None):
+    return subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        cwd=cwd,
+    )
+
+
+def api_get(path):
+    try:
+        proc = run_cmd([OPENCODE, "api", "get", path], 20)
+    except Exception:
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except Exception:
+        return None
+
+
+def latest_session():
+    payload = api_get("/api/session?limit=20")
+    if not payload:
+        return None, None
+    sessions = payload.get("data")
+    if not isinstance(sessions, list):
+        return None, None
+    for session in sessions:
+        session_id = session.get("id")
+        if not session_id:
+            continue
+        cwd = (session.get("location") or {}).get("directory")
+        return session_id, cwd
+    return None, None
+
+
+def active_session():
+    payload = api_get("/api/session/active")
+    if not payload:
+        return latest_session()
+    data = payload.get("data") or {}
+    ids = list(data.keys())
+    if len(ids) != 1:
+        return latest_session()
+    session_id = ids[0]
+    info = api_get(f"/api/session/{session_id}")
+    cwd = None
+    if info:
+        cwd = ((info.get("data") or {}).get("location") or {}).get("directory")
+    return session_id, cwd
+
+
+def api_post(path, payload, timeout=30):
+    try:
+        proc = run_cmd([OPENCODE, "api", "post", path, "--data", json.dumps(payload)], timeout)
+    except subprocess.TimeoutExpired:
+        return None, "OpenCode API timed out."
+    except Exception as error:  # noqa: BLE001
+        return None, str(error)
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "opencode api failed").strip()
+        return None, detail[-800:]
+    out = (proc.stdout or "").strip()
+    if not out:
+        return {}, None
+    try:
+        return json.loads(out), None
+    except Exception:
+        return None, out[-500:]
+
+
+def ask_opencode(request, session_id=None, cwd=None):
+    if session_id is None:
+        session_id, _ = active_session()
+    if not session_id:
+        return None, "No OpenCode session is available."
+
+    prompt_payload, error = api_post(
+        f"/api/session/{session_id}/prompt",
+        {"text": request, "delivery": "queue"},
+        30,
+    )
+    if error:
+        return None, error
+    prompt = (prompt_payload or {}).get("data") or prompt_payload or {}
+    prompt_id = prompt.get("id") if isinstance(prompt, dict) else None
+
+    try:
+        wait_proc = run_cmd(
+            [OPENCODE, "api", "post", f"/api/experimental/session/{session_id}/wait"],
+            ASK_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        return None, "OpenCode is still working on that. Check the chat in a moment."
+    except Exception as error:  # noqa: BLE001
+        return None, str(error)
+    if wait_proc.returncode != 0:
+        detail = (wait_proc.stderr or wait_proc.stdout or "wait failed").strip()
+        return None, detail[-800:]
+
+    context = api_get(f"/api/session/{session_id}/context")
+    messages = (context or {}).get("data") or []
+    start = 0
+    if prompt_id:
+        for index, message in enumerate(messages):
+            if message.get("id") == prompt_id:
+                start = index + 1
+                break
+
+    texts = []
+    for message in messages[start:]:
+        if message.get("type") == "user":
+            break
+        if message.get("type") != "assistant":
+            continue
+        for part in message.get("content") or []:
+            if part.get("type") == "text" and isinstance(part.get("text"), str):
+                texts.append(part["text"])
+
+    text = "".join(texts).strip()
+    if not text:
+        return None, "OpenCode finished without a text reply."
+    return text[:8000], None
+
+
+def open_url(url):
+    if not isinstance(url, str) or len(url) > 2000:
+        return False, "Invalid URL."
+    if not (url.startswith("https://") or url.startswith("http://")):
+        return False, "Only http(s) URLs are allowed."
+    attempts = [
+        [
+            "am",
+            "start",
+            "--user",
+            "0",
+            "-a",
+            "android.intent.action.VIEW",
+            "-c",
+            "android.intent.category.BROWSABLE",
+            "-d",
+            url,
+            "-p",
+            "com.sec.android.app.sbrowser",
+        ],
+        [
+            "am",
+            "start",
+            "--user",
+            "0",
+            "-a",
+            "android.intent.action.VIEW",
+            "-c",
+            "android.intent.category.BROWSABLE",
+            "-d",
+            url,
+            "-p",
+            "com.android.chrome",
+        ],
+        [
+            "am",
+            "start",
+            "--user",
+            "0",
+            "-a",
+            "android.intent.action.VIEW",
+            "-d",
+            url,
+            "-p",
+            "com.android.chrome",
+        ],
+        ["termux-open-url", url],
+    ]
+    detail = ""
+    for command in attempts:
+        try:
+            proc = run_cmd(command, OPEN_TIMEOUT)
+        except Exception as error:  # noqa: BLE001
+            detail = str(error)
+            continue
+        output = ((proc.stdout or "") + (proc.stderr or "")).strip()
+        if proc.returncode == 0 and "Error" not in output:
+            return True, "Opened in Chrome."
+        detail = output[:400] or detail
+    return False, detail or "Could not open URL."
+
+
+def open_maps(destination):
+    if not isinstance(destination, str) or not destination.strip():
+        return False, "No destination specified."
+    destination = destination.strip()[:500]
+    encoded = quote(destination, safe="")
+    url = (
+        "https://www.google.com/maps/dir/?api=1&origin=Current+Location&destination="
+        + encoded
+        + "&travelmode=driving&dir_action=navigate"
+    )
+
+    command = [
+        "am",
+        "start",
+        "--user",
+        "0",
+        "-a",
+        "android.intent.action.VIEW",
+        "-d",
+        url,
+        "-p",
+        "com.google.android.apps.maps",
+    ]
+    try:
+        proc = run_cmd(command, OPEN_TIMEOUT)
+    except Exception as error:  # noqa: BLE001
+        return False, str(error)
+    output = ((proc.stdout or "") + (proc.stderr or "")).strip()
+    if proc.returncode != 0 or "Error" in output or "does not exist" in output:
+        try:
+            proc = run_cmd(["termux-open-url", url], OPEN_TIMEOUT)
+        except Exception as error:  # noqa: BLE001
+            return False, str(error)
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or output or "Could not open Maps.").strip()
+            return False, detail[:400]
+    return True, f"Sent the route to {destination}."
+
+
+APP_MAP = {
+    "maps": "com.google.android.apps.maps",
+    "google maps": "com.google.android.apps.maps",
+    "chrome": "com.android.chrome",
+    "browser": "com.sec.android.app.sbrowser",
+    "internet": "com.sec.android.app.sbrowser",
+    "samsung internet": "com.sec.android.app.sbrowser",
+    "youtube": "com.google.android.youtube",
+    "gmail": "com.google.android.gm",
+    "whatsapp": "com.whatsapp",
+    "spotify": "com.spotify.music",
+    "camera": "com.sec.android.app.camera",
+    "settings": "com.android.settings",
+    "phone": "com.samsung.android.dialer",
+    "dialer": "com.samsung.android.dialer",
+    "messages": "com.samsung.android.messaging",
+    "clock": "com.sec.android.app.clockpackage",
+    "calculator": "com.sec.android.app.popupcalculator",
+    "calendar": "com.samsung.android.calendar",
+    "files": "com.sec.android.app.myfiles",
+    "my files": "com.sec.android.app.myfiles",
+    "gallery": "com.sec.android.gallery3d",
+    "play store": "com.android.vending",
+    "telegram": "org.telegram.messenger",
+    "instagram": "com.instagram.android",
+    "facebook": "com.facebook.katana",
+    "x": "com.twitter.android",
+    "twitter": "com.twitter.android",
+    "amazon": "com.amazon.mShop.android.shopping",
+    "netflix": "com.netflix.mediaclient",
+    "disney": "com.disney.disneyplus",
+    "disney plus": "com.disney.disneyplus",
+    "bbc iplayer": "bbc.iplayer.android",
+    "iplayer": "bbc.iplayer.android",
+    "uber": "com.ubercab",
+    "uber eats": "com.ubercab.eats",
+    "deliveroo": "com.deliveroo.orderapp",
+    "just eat": "com.justeat.app.uk",
+}
+
+
+def launcher_component(package):
+    cache_file = ROOT / "launcher-cache.json"
+    cache = {}
+    try:
+        cache = json.loads(cache_file.read_text())
+    except Exception:
+        cache = {}
+    if package in cache:
+        return cache[package]
+
+    try:
+        proc = run_cmd(["pm", "path", package], 10)
+        paths = [line.removeprefix("package:") for line in (proc.stdout or "").splitlines() if line.strip()]
+        if not paths:
+            return None
+        dump = run_cmd(["aapt2", "dump", "xmltree", "--file", "AndroidManifest.xml", paths[0]], 60)
+    except Exception:
+        return None
+
+    blocks = []
+    current = None
+    for line in (dump.stdout or "").splitlines():
+        match = re.match(r"^(\s*)E: (activity|activity-alias)\b", line)
+        if match:
+            indent = len(match.group(1))
+            if current is None or indent <= current["indent"]:
+                current = {
+                    "indent": indent,
+                    "name": None,
+                    "exported": None,
+                    "main": False,
+                    "launcher": False,
+                }
+                blocks.append(current)
+            continue
+        if current is None:
+            continue
+        name_match = re.search(r'android:name\(0x01010003\)="([^"]+)"', line)
+        if name_match and current["name"] is None and "E: action" not in line and "E: category" not in line:
+            current["name"] = name_match.group(1)
+        exported_match = re.search(r"exported\(0x[0-9a-f]+\)=(true|false)", line)
+        if exported_match:
+            current["exported"] = exported_match.group(1) == "true"
+        if '"android.intent.action.MAIN"' in line:
+            current["main"] = True
+        if '"android.intent.category.LAUNCHER"' in line:
+            current["launcher"] = True
+
+    for block in blocks:
+        if block["main"] and block["launcher"] and block["name"] and block["exported"] is not False:
+            cls = block["name"]
+            if cls.startswith("."):
+                cls = package + cls
+            elif "." not in cls:
+                cls = package + "." + cls
+            component = f"{package}/{cls}"
+            cache[package] = component
+            try:
+                cache_file.write_text(json.dumps(cache))
+            except Exception:
+                pass
+            return component
+    return None
+
+
+def open_app(app):
+    if not isinstance(app, str) or not app.strip():
+        return False, "No app specified."
+    name = app.strip()
+    package = name if "." in name else APP_MAP.get(name.lower())
+    if not package:
+        return False, "I don't know that app. Try its Android package name."
+
+    try:
+        installed = run_cmd(["pm", "list", "packages", package], 10)
+    except Exception as error:  # noqa: BLE001
+        return False, str(error)
+    if f"package:{package}" not in (installed.stdout or ""):
+        return False, f"{name} is not installed."
+
+    attempts = []
+    component = launcher_component(package)
+    if component:
+        attempts.append(["am", "start", "--user", "0", "-n", component])
+    attempts.append(
+        [
+            "am",
+            "start",
+            "--user",
+            "0",
+            "-a",
+            "android.intent.action.MAIN",
+            "-c",
+            "android.intent.category.LAUNCHER",
+            "-p",
+            package,
+        ]
+    )
+    detail = ""
+    for command in attempts:
+        try:
+            proc = run_cmd(command, OPEN_TIMEOUT)
+        except Exception as error:  # noqa: BLE001
+            detail = str(error)
+            continue
+        output = ((proc.stdout or "") + (proc.stderr or "")).strip()
+        if (
+            proc.returncode == 0
+            and "Error" not in output
+            and "does not exist" not in output
+            and "No activities found" not in output
+            and "aborted" not in output.lower()
+        ):
+            return True, f"Opened {name}."
+        detail = output[:400] or detail
+    return False, detail or "Could not launch the app."
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "OpenCodeVoice/1.1"
+
+    def _send(self, code, body, content_type="application/json; charset=utf-8", cache="no-store"):
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b""
+        if not raw:
+            return {}
+        try:
+            value = json.loads(raw)
+        except Exception:
+            return None
+        return value if isinstance(value, dict) else None
+
+    def do_GET(self):
+        path = self.path.split("?", 1)[0]
+        if path in ("/", "/index.html"):
+            self._send(200, (ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
+        elif path == "/app.js":
+            self._send(200, (ROOT / "app.js").read_bytes(), "text/javascript; charset=utf-8")
+        elif path == "/health":
+            self._send(200, '{"ok":true}')
+        elif path == "/state":
+            base = Path.home() / ".config" / "opencode"
+            state = {"mute": False, "end": False}
+            for key, filename in (("mute", "voice-cmd-mute"), ("end", "voice-cmd-end")):
+                flag = base / filename
+                if flag.exists():
+                    state[key] = True
+                    try:
+                        flag.unlink()
+                    except Exception:
+                        pass
+            self._send(200, json.dumps(state))
+        elif path == "/manifest.webmanifest":
+            self._send(
+                200,
+                (ROOT / "manifest.webmanifest").read_bytes(),
+                "application/manifest+json; charset=utf-8",
+                "no-cache",
+            )
+        elif path == "/sw.js":
+            self._send(
+                200,
+                (ROOT / "sw.js").read_bytes(),
+                "application/javascript; charset=utf-8",
+                "no-cache",
+            )
+        elif path.startswith("/icons/"):
+            name = Path(path).name
+            candidate = ROOT / "icons" / name
+            if name.endswith(".png") and candidate.is_file():
+                self._send(200, candidate.read_bytes(), "image/png", "public, max-age=86400")
+            else:
+                self._send(404, "not found", "text/plain; charset=utf-8")
+        elif path in ("/favicon.ico", "/favicon.png"):
+            self._send(200, (ROOT / "icons" / "icon-192.png").read_bytes(), "image/png", "public, max-age=86400")
+        elif path in ("/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"):
+            self._send(200, (ROOT / "icons" / "icon-180.png").read_bytes(), "image/png", "public, max-age=86400")
+        else:
+            self._send(404, "not found", "text/plain; charset=utf-8")
+
+    def do_POST(self):
+        path = self.path.split("?", 1)[0]
+        if self.headers.get("X-Voice") != "1":
+            self._send(403, json.dumps({"error": "forbidden"}))
+            return
+
+        body = self._read_json()
+        if body is None:
+            self._send(400, json.dumps({"error": "invalid JSON"}))
+            return
+
+        if path == "/session":
+            try:
+                proc = run_cmd(
+                    [
+                        OPENCODE,
+                        "api",
+                        "post",
+                        "/api/experimental/voice/session",
+                        "--data",
+                        json.dumps(SESSION_PAYLOAD),
+                    ],
+                    60,
+                )
+            except Exception as error:  # noqa: BLE001
+                self._send(500, json.dumps({"error": str(error)}))
+                return
+            out = (proc.stdout or "").strip()
+            if proc.returncode != 0:
+                detail = (proc.stderr or out or "opencode api failed").strip()
+                self._send(502, json.dumps({"error": detail[-1000:]}))
+                return
+            try:
+                parsed = json.loads(out)
+            except Exception:
+                self._send(502, json.dumps({"error": "Unexpected output from opencode", "detail": out[-1000:]}))
+                return
+            self._send(200, json.dumps(parsed))
+            return
+
+        if path == "/call":
+            marker = Path.home() / ".config" / "opencode" / "voice-call"
+            try:
+                if body.get("active"):
+                    marker.parent.mkdir(parents=True, exist_ok=True)
+                    marker.touch()
+                    mute_file = str(Path.home() / ".config" / "opencode" / "voice-cmd-mute")
+                    end_file = str(Path.home() / ".config" / "opencode" / "voice-cmd-end")
+                    try:
+                        run_cmd(
+                            [
+                                "termux-notification",
+                                "-i",
+                                "voice-call",
+                                "--ongoing",
+                                "--alert-once",
+                                "--priority",
+                                "low",
+                                "-t",
+                                "Gemini Live",
+                                "-c",
+                                "Call in progress",
+                                "--button1",
+                                "Mute",
+                                "--button1-action",
+                                f"touch {mute_file}",
+                                "--button2",
+                                "End call",
+                                "--button2-action",
+                                f"touch {end_file}",
+                            ],
+                            15,
+                        )
+                    except Exception:
+                        pass
+                else:
+                    marker.unlink(missing_ok=True)
+                    try:
+                        run_cmd(["termux-notification-remove", "voice-call"], 10)
+                    except Exception:
+                        pass
+            except Exception as error:  # noqa: BLE001
+                self._send(500, json.dumps({"error": str(error)}))
+                return
+            self._send(200, json.dumps({"ok": True}))
+            return
+
+        if path == "/ask":
+            request = body.get("request")
+            if not isinstance(request, str) or not request.strip():
+                self._send(400, json.dumps({"error": "empty request"}))
+                return
+            request = request.strip()[:2000]
+            session_id = body.get("sessionID") if isinstance(body.get("sessionID"), str) else None
+            cwd = body.get("cwd") if isinstance(body.get("cwd"), str) else None
+            text, error = ask_opencode(request, session_id=session_id, cwd=cwd)
+            if error:
+                sys.stderr.write("ask error: %s\n" % error[:300])
+                self._send(502, json.dumps({"error": error}))
+            else:
+                self._send(200, json.dumps({"text": text}))
+            return
+
+        if path == "/open-maps":
+            destination = body.get("destination")
+            ok, message = open_maps(destination)
+            if not ok:
+                self._send(400 if "No destination" in message else 502, json.dumps({"error": message}))
+            else:
+                self._send(200, json.dumps({"ok": True, "message": message}))
+            return
+
+        if path == "/open-app":
+            app = body.get("app")
+            ok, message = open_app(app)
+            if not ok:
+                self._send(502 if "installed" in message or "launch" in message else 400, json.dumps({"error": message}))
+            else:
+                self._send(200, json.dumps({"ok": True, "message": message}))
+            return
+
+        if path == "/open-url":
+            url = body.get("url")
+            ok, message = open_url(url)
+            if not ok:
+                self._send(400 if "Invalid" in message or "Only" in message else 502, json.dumps({"error": message}))
+            else:
+                self._send(200, json.dumps({"ok": True, "message": message}))
+            return
+
+        self._send(404, "not found", "text/plain; charset=utf-8")
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
+
+
+def main():
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    print(f"Gemini Live voice: http://127.0.0.1:{PORT}")
+    print("Press Ctrl+C to stop.")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

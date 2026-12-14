@@ -1,0 +1,42 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# voice — Android speech-to-text for OpenCode on Termux.
+#
+#   voice       speak, then send the transcript to the active OpenCode session
+#   voice -t    speak, then copy the transcript to the clipboard
+#               (press Ctrl+V in the OpenCode prompt to paste it there)
+set -u
+
+MODEL="opencode-go/deepseek-v4.1-flash"
+PREFIX="/data/data/com.termux/files/usr"
+
+text="$("$PREFIX/bin/termux-speech-to-text")"
+# trim leading/trailing whitespace
+text="${text#"${text%%[![:space:]]*}"}"
+text="${text%"${text##*[![:space:]]}"}"
+
+if [ -z "$text" ]; then
+  echo "voice: nothing captured — try again." >&2
+  exit 1
+fi
+
+echo "Heard: $text"
+
+if [ "${1:-}" = "-t" ]; then
+  printf '%s' "$text" | "$PREFIX/bin/termux-clipboard-set"
+  echo "voice: copied — press Ctrl+V in the OpenCode prompt."
+  exit 0
+fi
+
+sid="$("$PREFIX/bin/opencode" api get /api/session/active 2>/dev/null |
+  "$PREFIX/bin/python" -c 'import json, sys
+try:
+    data = json.load(sys.stdin).get("data", {})
+except Exception:
+    data = {}
+print(next(iter(data)) if len(data) == 1 else "")' 2>/dev/null)"
+
+if [ -n "$sid" ]; then
+  exec "$PREFIX/bin/opencode" run -s "$sid" -m "$MODEL" -- "$text"
+else
+  exec "$PREFIX/bin/opencode" run -m "$MODEL" -- "$text"
+fi
