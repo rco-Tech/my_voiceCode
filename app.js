@@ -23,9 +23,16 @@
   const testBtn = document.getElementById("test")
   const doneBtn = document.getElementById("done")
   const beepBtn = document.getElementById("beep")
+  const clearBtn = document.getElementById("clear")
   const volEl = document.getElementById("vol")
   const volLabel = document.getElementById("vol-label")
   let volPct = 50
+  const STORAGE_KEY = "gl-transcript-v1"
+  const HINT_TEXT = "Tap Call, allow the microphone, then talk. Ask it to open Google Maps, or ask OpenCode about your project and past chats. It can’t edit code unless you ask it to."
+  let restoring = false
+  let saveTimer = null
+  let clearArmed = false
+  let clearTimer = null
   try {
     const saved = parseInt(localStorage.getItem("gl-volume") ?? "", 10)
     if (Number.isFinite(saved)) volPct = Math.max(0, Math.min(100, saved))
@@ -144,11 +151,98 @@
       liveModel.textContent += text
     }
     stickToBottom(stick)
+    scheduleSave()
   }
 
   function finishTurn() {
     liveUser = null
     liveModel = null
+    scheduleSave()
+  }
+
+  function showHint() {
+    const hint = document.createElement("p")
+    hint.className = "hint"
+    hint.textContent = HINT_TEXT
+    transcriptEl.appendChild(hint)
+  }
+
+  function serializeTranscript() {
+    return Array.from(transcriptEl.querySelectorAll(".line"))
+      .map((line) => {
+        const role = line.classList.contains("user")
+          ? "user"
+          : line.classList.contains("tool")
+            ? "tool"
+            : "model"
+        const what = line.querySelector(".what")
+        const link = what?.querySelector("a")
+        const text = (what?.textContent || "").trim()
+        return { role, text, url: link ? link.href : null }
+      })
+      .filter((item) => item.text)
+      .slice(-120)
+  }
+
+  function saveTranscript() {
+    if (restoring) return
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(serializeTranscript()))
+    } catch {}
+  }
+
+  function scheduleSave() {
+    if (restoring) return
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = setTimeout(saveTranscript, 350)
+  }
+
+  function restoreTranscript() {
+    let items = []
+    try {
+      items = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]")
+    } catch {
+      items = []
+    }
+    if (!Array.isArray(items)) items = []
+    const valid = items.filter((item) => item && typeof item.text === "string" && item.text.trim())
+    if (valid.length === 0) return
+
+    restoring = true
+    clearHint()
+    for (const item of valid.slice(-120)) {
+      if (item.role === "tool") {
+        addToolLine(item.text.trim(), typeof item.url === "string" ? item.url : null)
+      } else {
+        const what = addLine(item.role === "user" ? "user" : "model")
+        what.textContent = item.text.trim()
+      }
+    }
+    restoring = false
+    transcriptEl.scrollTop = transcriptEl.scrollHeight
+    dbg("restored " + valid.length + " transcript lines")
+  }
+
+  function clearTranscript() {
+    if (saveTimer) {
+      clearTimeout(saveTimer)
+      saveTimer = null
+    }
+    try {
+      localStorage.removeItem(STORAGE_KEY)
+    } catch {}
+    transcriptEl.innerHTML = ""
+    showHint()
+    liveUser = null
+    liveModel = null
+    clearArmed = false
+    clearBtn.textContent = "Clear"
+    clearBtn.classList.remove("armed")
+    dbg("transcript cleared")
+    if (active) {
+      wantCall = false
+      endCall()
+    }
   }
 
   function buildTranscriptContext() {
@@ -183,6 +277,7 @@
     } else {
       what.textContent = text
     }
+    scheduleSave()
   }
 
   async function bridge(path, body) {
@@ -841,6 +936,7 @@
       wakeLock = null
     }
     finishTurn()
+    saveTranscript()
     if (resetStatus) setStatus("Ready", "")
   }
 
@@ -876,6 +972,22 @@
     for (const track of micStream ? micStream.getAudioTracks() : []) track.enabled = !muted
   })
 
+  clearBtn.addEventListener("click", () => {
+    if (!clearArmed) {
+      clearArmed = true
+      clearBtn.textContent = "Sure?"
+      clearBtn.classList.add("armed")
+      clearTimer = setTimeout(() => {
+        clearArmed = false
+        clearBtn.textContent = "Clear"
+        clearBtn.classList.remove("armed")
+      }, 2200)
+      return
+    }
+    if (clearTimer) clearTimeout(clearTimer)
+    clearTranscript()
+  })
+
   if (volEl) volEl.addEventListener("input", () => applyVolume(Number(volEl.value)))
   applyVolume(volPct)
 
@@ -903,6 +1015,12 @@
     osc.stop(now + 0.4)
     if (temp) setTimeout(() => ctx.close().catch(() => {}), 800)
     dbg("test sound " + ctx.state + " " + ctx.sampleRate + "Hz")
+  })
+
+  restoreTranscript()
+  window.addEventListener("pagehide", saveTranscript)
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") saveTranscript()
   })
 
   if ("serviceWorker" in navigator) {

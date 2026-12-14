@@ -329,7 +329,7 @@
       <div class="phone">
         <div class="phone-screen">
           <div class="p-head">
-            <span class="p-title">Gemini <b>Live</b><span class="p-ver">v23</span></span>
+            <span class="p-title">Gemini <b>Live</b><span class="p-ver">v24</span></span>
             <span class="p-status">Listening</span>
           </div>
           <div class="p-chat">
@@ -382,8 +382,8 @@
       </article>
       <article class="card">
         <div class="ico blue">🧠</div>
-        <h3>Remembers reconnects</h3>
-        <p>When focus is lost or the call drops, the visible transcript is replayed into the new Gemini session — it continues instead of starting blank.</p>
+        <h3>Persistent transcript</h3>
+        <p>The transcript is stored on the device, restored after a reload or app restart, and replayed into new Gemini sessions after focus loss or a reconnect. A two-tap <strong>Clear</strong> resets it.</p>
       </article>
       <article class="card">
         <div class="ico blue">📱</div>
@@ -583,7 +583,11 @@ cd my_voiceCode
     </details>
     <details>
       <summary>Does it remember the conversation after focus loss or a reconnect?</summary>
-      <p>Yes. The page keeps the visible transcript and sends it to the bridge when it starts or reconnects; the new Gemini session receives it as context, so the assistant can answer questions about what was said. A full page reload starts a fresh transcript.</p>
+      <p>Yes. The transcript is stored in <code>localStorage</code> (last 120 lines) and restored after reloads and app restarts. On every new session or reconnect, the latest ~12,000 characters are added to the Gemini system instruction, so the assistant can answer questions about what was said. Use the header <strong>Clear</strong> button (tap twice) to reset it.</p>
+    </details>
+    <details>
+      <summary>How do I clear the transcript?</summary>
+      <p>Tap <strong>Clear</strong> in the header, then tap <strong>Sure?</strong> within two seconds. This removes the stored transcript and ends an active call so the next conversation starts fresh.</p>
     </details>
     <details>
       <summary>There’s no sound. What should I check?</summary>

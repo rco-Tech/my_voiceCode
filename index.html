@@ -60,6 +60,21 @@
   .status.live { color: var(--green); border-color: #1d5c39; background: #0f2418; }
   .status.speaking { color: var(--blue); border-color: #1e4166; background: #0e1c2c; }
   .status.error { color: var(--red); border-color: #5c2020; background: #241010; }
+  .head-actions { display: flex; align-items: center; gap: 6px; }
+  .clear {
+    appearance: none;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 650;
+    color: var(--muted);
+    background: #111a26;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 5px 9px;
+    cursor: pointer;
+  }
+  .clear:hover { color: var(--text); border-color: var(--green); }
+  .clear.armed { color: #ffb4b4; border-color: #5c2020; background: #241010; }
 
   .transcript {
     flex: 1 1 auto;
@@ -203,6 +218,7 @@
     header h1 { font-size: 15px; }
     .ver { display: none; }
     .status { font-size: 11px; padding: 4px 8px; }
+    .clear { font-size: 10px; padding: 4px 7px; }
     .transcript { padding: 10px; }
     .hint { padding: 8px; font-size: 13px; }
     .live-meta { display: none; }
@@ -221,6 +237,7 @@
     header h1 { font-size: 15px; }
     .ver { display: none; }
     .status { font-size: 11px; padding: 4px 8px; }
+    .clear { font-size: 10px; padding: 4px 7px; }
     .transcript { padding: 10px; }
     .hint { padding: 8px; font-size: 13px; }
     .live-meta { display: none; }
@@ -246,8 +263,11 @@
 <body>
 <main>
   <header>
-    <h1>Gemini <span>Live</span><span class="ver">v23</span></h1>
-    <div id="status" class="status">Ready</div>
+    <h1>Gemini <span>Live</span><span class="ver">v24</span></h1>
+    <div class="head-actions">
+      <div id="status" class="status">Ready</div>
+      <button id="clear" class="clear" type="button" aria-label="Clear transcript" title="Clear transcript">Clear</button>
+    </div>
   </header>
 
   <section id="transcript" class="transcript" aria-live="polite">
