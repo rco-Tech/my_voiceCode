@@ -1,12 +1,14 @@
 # my_voiceCode
 
-**Talk to the active OpenCode session you already have open — by voice.**
+**Talk to your OpenCode session — by voice.**
 
 ```text
 YOU     What project are we in?
 TOOL    OpenCode ← What project are we in?
 GEMINI  We're in ~/projects/my_voiceCode.
 ```
+
+> **Targeting rule:** `ask_opencode` targets the **sole running** OpenCode session; if there is no single running session, it falls back to the **latest** session. The PWA header shows the current target project and agent — check it before you speak.
 
 Realtime **Gemini Live voice** for [OpenCode](https://opencode.ai) on Android/Termux. The **bridge runs locally on your phone** (keys stay in OpenCode's credential store), while the **voice stream and recent transcript context go to Google Gemini Live**. You get a local PWA, a split-screen mini bar, and tools that can drive Google Maps, apps, and your active OpenCode chat.
 
@@ -90,14 +92,30 @@ Then:
    ```text
    /connect  →  Google  →  Gemini API key
    ```
-2. Start the voice bridge:
+2. (Recommended) Set up and verify a read-only agent — tested with **OpenCode v2.2.7** (V2 permission syntax):
+   ```jsonc
+   // ~/.config/opencode/opencode.json
+   {
+     "agents": {
+       "voice-readonly": {
+         "mode": "primary",
+         "permissions": [
+           { "action": "edit", "resource": "*", "effect": "deny" },
+           { "action": "shell", "resource": "*", "effect": "deny" }
+         ]
+       }
+     }
+   }
+   ```
+   Reload the configuration, then **select `voice-readonly` in the target session itself** (changing `default_agent` does not change an existing session’s agent — start a new session or switch it). Confirm the PWA header target line shows that agent before your first call.
+3. Start the voice bridge:
    ```bash
    voice-web
    ```
    It starts the server detached and opens `http://127.0.0.1:8787`.
-3. Tap **Call**, allow the microphone, and talk.
-4. **Install the PWA (my voiceCode)**: Chrome menu → *Install app* / *Add to Home screen*; Samsung Internet → *Add page to* → *Home screen*.
-5. **Split screen** (Samsung): open Gemini Live, open Recents, tap the app icon → *Open in split screen view*, choose Maps/Samsung Internet. Save it as an **App pair** for one-tap launching.
+4. Tap **Call**, allow the microphone, and talk.
+5. **Install the PWA (my voiceCode)**: Chrome menu → *Install app* / *Add to Home screen*; Samsung Internet → *Add page to* → *Home screen*.
+6. **Split screen** (Samsung): open my voiceCode, open Recents, tap the app icon → *Open in split screen view*, choose Maps/Samsung Internet. Save it as an **App pair** for one-tap launching.
 
 ## Voice tools
 
@@ -207,6 +225,10 @@ For a hard boundary, define a read-only agent and select it for the session the 
 ```
 
 Do not rely on the built-in **Plan** agent alone for a hard shell boundary; explicitly deny both `edit` and `shell` as above, then reload OpenCode configuration.
+
+Tested with **OpenCode v2.2.7** using V2 permission syntax (`agents.<name>.permissions[]` with `action`/`resource`/`effect`). V1 syntax differs, so on other versions re-check the agent definition after upgrading.
+
+**Selection check:** changing `default_agent` does not replace the agent already stored on an existing session. Select `voice-readonly` in the target session (or start a new session with it), then confirm the PWA header target line shows that agent before speaking.
 
 ## Troubleshooting
 

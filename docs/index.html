@@ -115,7 +115,9 @@
     background: radial-gradient(120% 80% at 50% 0%, #14202d 0%, #0b0f14 62%);
     border-radius: 26px; overflow: hidden; border: 1px solid #1c2a3a;
   }
-  .p-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 14px 10px; }
+  .p-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 14px 6px; }
+  .p-target { padding: 0 14px 8px; font-size: 10px; color: var(--muted); }
+  .p-target b { color: var(--green); font-weight: 650; }
   .p-title { font-weight: 750; font-size: 16px; }
   .p-title b { color: var(--blue); }
   .p-ver { color: var(--muted); font-size: 9px; margin-left: 5px; }
@@ -322,6 +324,8 @@ GEMINI  We're in ~/projects/my_voiceCode.</code></pre></div>
         assistant is <em>instructed</em> to confirm destructive changes — that is a prompt, not
         an enforcement boundary. For a hard limit, use the read-only agent below, and try first:
         <em>“Ask OpenCode to summarize this repo without changing anything.”</em>
+        Targeting: the sole running session, otherwise the latest — check the target line under
+        the header (tested with OpenCode v2.2.7).
       </p>
       <div class="actions">
         <a class="btn primary" href="http://127.0.0.1:8787" target="_blank" rel="noopener">Open local PWA</a>
@@ -336,10 +340,11 @@ GEMINI  We're in ~/projects/my_voiceCode.</code></pre></div>
     <div class="hero-device" aria-label="Preview of the app interface">
       <div class="phone">
         <div class="phone-screen">
-          <div class="p-head">
-            <span class="p-title">my <b>voiceCode</b><span class="p-ver">v27</span></span>
+            <div class="p-head">
+            <span class="p-title">my <b>voiceCode</b><span class="p-ver">v28</span></span>
             <span class="p-status">Listening</span>
           </div>
+          <div class="p-target">🎯 Target: <b>my_voiceCode · agent voice-readonly</b></div>
           <div class="p-chat">
             <div class="p-msg"><span class="p-who user">You</span><span>What project are we in?</span></div>
             <div class="p-msg"><span class="p-who tool">Tool</span><span>OpenCode ← What project are we in?</span></div>
@@ -569,7 +574,7 @@ cd my_voiceCode
       <div class="card">
         <div class="ico amber">🛡️</div>
         <h3>Permissions are the boundary</h3>
-        <p>Confirmation is a model instruction, not a guarantee. Enforcement comes from OpenCode’s permission rules for the target agent.</p>
+        <p>Confirmation is a model instruction, not a guarantee. Enforcement comes from OpenCode’s permission rules for the target agent (tested with OpenCode v2.2.7, V2 syntax). Changing <code>default_agent</code> does not change an existing session — select the agent in that session and confirm the target line.</p>
       </div>
     </div>
     <div class="card" style="margin-top:14px;">

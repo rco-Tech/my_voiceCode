@@ -1,7 +1,7 @@
-const CACHE = "gemini-live-v27"
+const CACHE = "gemini-live-v28"
 const SHELL = [
   "/",
-  "/app.js?v=27",
+  "/app.js?v=28",
   "/manifest.webmanifest",
   "/icons/icon-192.png",
   "/icons/icon-512.png",

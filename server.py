@@ -565,6 +565,30 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, (ROOT / "app.js").read_bytes(), "text/javascript; charset=utf-8")
         elif path == "/health":
             self._send(200, '{"ok":true}')
+        elif path == "/target":
+            session_id, cwd = active_session()
+            if not session_id:
+                self._send(200, json.dumps({"sessionID": None}))
+            else:
+                info = api_get(f"/api/session/{session_id}") or {}
+                data = info.get("data") or {}
+                location = data.get("location") or {}
+                model = data.get("model") or {}
+                model_ref = None
+                if isinstance(model, dict) and model.get("id"):
+                    model_ref = f"{model.get('providerID', '')}/{model['id']}".lstrip("/")
+                self._send(
+                    200,
+                    json.dumps(
+                        {
+                            "sessionID": session_id,
+                            "title": data.get("title"),
+                            "directory": cwd or location.get("directory"),
+                            "agent": data.get("agent") or "default",
+                            "model": model_ref,
+                        }
+                    ),
+                )
         elif path == "/state":
             base = Path.home() / ".config" / "opencode"
             state = {"mute": False, "end": False}

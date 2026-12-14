@@ -24,6 +24,7 @@
   const doneBtn = document.getElementById("done")
   const beepBtn = document.getElementById("beep")
   const clearBtn = document.getElementById("clear")
+  const targetEl = document.getElementById("target")
   const volEl = document.getElementById("vol")
   const volLabel = document.getElementById("vol-label")
   let volPct = 50
@@ -369,6 +370,7 @@
         setStatus("Working…", "speaking")
         dbg("ask_opencode: " + request.slice(0, 140))
         const data = await bridge("/ask", { request })
+        void refreshTarget()
         const text = String(data.text || "").trim() || "No reply"
         addToolLine("OpenCode → " + (text.length > 700 ? text.slice(0, 700) + "…" : text))
         setStatus("Listening", "live")
@@ -791,7 +793,10 @@
   }
 
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") resumeCall()
+    if (document.visibilityState === "visible") {
+      resumeCall()
+      void refreshTarget()
+    }
   })
 
   async function startCall() {
@@ -1083,7 +1088,31 @@
     dbg("test sound " + ctx.state + " " + ctx.sampleRate + "Hz")
   })
 
+  async function refreshTarget() {
+    if (!targetEl) return
+    try {
+      const res = await fetch("/target")
+      if (!res.ok) return
+      const info = await res.json()
+      if (!info.sessionID) {
+        targetEl.textContent = "Target: no session — open OpenCode first"
+        return
+      }
+      const dir = String(info.directory || "").split("/").filter(Boolean).pop() || "session"
+      const parts = [dir, "agent " + (info.agent || "default")]
+      if (info.title && info.title !== dir) parts.push(info.title)
+      if (info.model) parts.push(info.model)
+      targetEl.innerHTML = ""
+      targetEl.appendChild(document.createTextNode("🎯 Target: "))
+      const bold = document.createElement("b")
+      bold.textContent = parts.join(" · ")
+      targetEl.appendChild(bold)
+    } catch {}
+  }
+
   restoreTranscript()
+  void refreshTarget()
+  setInterval(refreshTarget, 20000)
   window.addEventListener("pagehide", saveTranscript)
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") saveTranscript()
