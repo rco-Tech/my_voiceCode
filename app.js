@@ -1099,9 +1099,10 @@
         return
       }
       const dir = String(info.directory || "").split("/").filter(Boolean).pop() || "session"
+      const normName = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, "")
       const parts = [dir, "agent " + (info.agent || "default")]
-      if (info.title && info.title !== dir) parts.push(info.title)
-      if (info.model) parts.push(info.model)
+      if (info.title && normName(info.title) !== normName(dir)) parts.push(info.title)
+      if (info.model) parts.push(String(info.model).split("/").pop())
       targetEl.innerHTML = ""
       targetEl.appendChild(document.createTextNode("🎯 Target: "))
       const bold = document.createElement("b")
