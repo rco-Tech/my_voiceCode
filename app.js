@@ -38,6 +38,12 @@
     if (Number.isFinite(saved)) volPct = Math.max(0, Math.min(100, saved))
   } catch {}
 
+  function gainForVolume(pct) {
+    const p = Math.max(0, Math.min(100, Number(pct) || 0)) / 100
+    if (p <= 0.5) return 5 * Math.pow(p / 0.5, 2)
+    return 5 + ((p - 0.5) / 0.5) * 5
+  }
+
   function applyVolume(pct) {
     volPct = Math.max(0, Math.min(100, Math.round(pct)))
     if (volEl) volEl.value = String(volPct)
@@ -47,9 +53,10 @@
     } catch {}
     if (playGain && playCtx) {
       try {
-        playGain.gain.setTargetAtTime((volPct / 100) * 10, playCtx.currentTime, 0.03)
+        playGain.gain.setTargetAtTime(gainForVolume(volPct), playCtx.currentTime, 0.03)
       } catch {}
     }
+    dbg("volume " + volPct + "% -> gain " + gainForVolume(volPct).toFixed(3))
   }
   let msgCount = 0
 
@@ -605,7 +612,7 @@
 
   function outputChain(ctx) {
     const gain = ctx.createGain()
-    gain.gain.value = (volPct / 100) * 10
+    gain.gain.value = gainForVolume(volPct)
     const comp = ctx.createDynamicsCompressor()
     comp.threshold.value = -18
     comp.knee.value = 24
@@ -622,6 +629,7 @@
     if (playCtx.state === "suspended") playCtx.resume().catch(() => {})
     audioChunks++
     if (audioChunks <= 3 || audioChunks % 50 === 0) dbg("audio #" + audioChunks + " " + b64.length + "b64")
+    if (audioChunks === 1) dbg("playback gain " + (playGain ? playGain.gain.value.toFixed(3) : "BYPASS"))
     const bytes = base64ToBytes(b64)
     const pcm = new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2))
     const floats = new Float32Array(pcm.length)
