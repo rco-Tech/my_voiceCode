@@ -1,7 +1,7 @@
-const CACHE = "gemini-live-v29"
+const CACHE = "gemini-live-v30"
 const SHELL = [
   "/",
-  "/app.js?v=29",
+  "/app.js?v=30",
   "/manifest.webmanifest",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
@@ -37,7 +37,8 @@ self.addEventListener("fetch", (event) => {
     url.pathname === "/open-maps" ||
     url.pathname === "/call" ||
     url.pathname === "/state" ||
-    url.pathname === "/health"
+    url.pathname === "/health" ||
+    url.pathname === "/view"
   ) {
     return
   }

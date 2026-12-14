@@ -6,6 +6,7 @@ function calls Gemini makes: talking to the active OpenCode session, opening
 Google Maps, and opening links. Binds to localhost only.
 """
 
+import html
 import json
 import os
 import re
@@ -13,7 +14,7 @@ import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlparse
 
 ROOT = Path(__file__).resolve().parent
 PORT = int(os.environ.get("VOICE_PORT", "8787"))
@@ -22,6 +23,12 @@ OPENCODE = "opencode"
 OPENCODE_MODEL = "opencode-go/deepseek-v4.1-flash"
 ASK_TIMEOUT = 180
 OPEN_TIMEOUT = 20
+MAX_VIEW_BYTES = 2 * 1024 * 1024
+MAX_VIEW_ENTRIES = 500
+VIEW_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+}
 
 SYSTEM_INSTRUCTION = (
     "You are the realtime voice assistant for my voiceCode, an OpenCode coding assistant on the user's Android phone. "
@@ -567,16 +574,162 @@ def open_app(app):
     return False, detail or "Could not launch the app."
 
 
+def resolve_view_path(raw_path):
+    raw = (raw_path or "").strip()
+    if not raw or "\x00" in raw or len(raw) > 4096:
+        return None, "Invalid path."
+    candidate = Path(raw).expanduser()
+    if not candidate.is_absolute():
+        cwd = None
+        try:
+            _, cwd = active_session()
+        except Exception:  # noqa: BLE001
+            cwd = None
+        candidate = (Path(cwd) if cwd else Path.home()) / candidate
+    try:
+        resolved = candidate.resolve(strict=False)
+    except (OSError, RuntimeError):
+        return None, "Invalid path."
+    try:
+        resolved.relative_to(Path.home().resolve())
+    except ValueError:
+        return None, "Only files inside the Termux home folder can be viewed."
+    return resolved, None
+
+
+def view_page(title, path_text, meta, body):
+    safe_title = html.escape(title)
+    safe_path = html.escape(path_text)
+    safe_meta = html.escape(meta)
+    return (
+        '<!doctype html>\n<html lang="en">\n<head>\n'
+        '<meta charset="utf-8">\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n'
+        '<meta name="theme-color" content="#0b0f14">\n'
+        f"<title>{safe_title} · my voiceCode</title>\n"
+        "<style>"
+        ":root{color-scheme:dark;--bg:#0b0f14;--panel:#121821;--line:#243040;"
+        "--text:#e8eef7;--muted:#8fa1b8;--blue:#8fc7ff}"
+        "*{box-sizing:border-box}"
+        "html,body{min-height:100%}"
+        "body{margin:0;background:radial-gradient(120% 80% at 50% 0%,#14202d 0%,var(--bg) 55%);"
+        "color:var(--text);font:15px/1.5 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;"
+        "-webkit-font-smoothing:antialiased}"
+        "main{max-width:980px;margin:0 auto;"
+        "padding:max(14px,env(safe-area-inset-top)) 14px max(24px,env(safe-area-inset-bottom))}"
+        "header{margin-bottom:12px}"
+        "h1{margin:0 0 4px;font-size:18px;overflow-wrap:anywhere}"
+        ".path{font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);"
+        "overflow-wrap:anywhere}"
+        ".meta{margin-top:4px;font-size:12px;color:var(--muted)}"
+        "pre{margin:0;padding:14px;background:var(--panel);border:1px solid var(--line);"
+        "border-radius:12px;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere;"
+        "font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}"
+        "a{color:var(--blue);text-decoration:underline;text-underline-offset:2px}"
+        ".listing{list-style:none;margin:0;padding:0;background:var(--panel);"
+        "border:1px solid var(--line);border-radius:12px;overflow:hidden}"
+        ".listing li{border-bottom:1px solid var(--line)}"
+        ".listing li:last-child{border-bottom:0}"
+        ".listing a{display:block;padding:11px 14px;text-decoration:none;overflow-wrap:anywhere}"
+        ".listing a:active{background:#16283d}"
+        "</style>\n</head>\n<body>\n<main>\n"
+        f'<header><h1>{safe_title}</h1><div class="path">{safe_path}</div>'
+        f'<div class="meta">{safe_meta}</div></header>\n'
+        f"{body}\n"
+        "</main>\n</body>\n</html>\n"
+    )
+
+
+def render_view(path):
+    if path.is_dir():
+        try:
+            entries = sorted(
+                path.iterdir(),
+                key=lambda item: (not item.is_dir(), item.name.lower()),
+            )
+        except OSError as error:
+            detail = f"Cannot open folder: {error.strerror or error}"
+            return 403, view_page(path.name or str(path), str(path), detail, "")
+        items = []
+        for entry in entries[:MAX_VIEW_ENTRIES]:
+            try:
+                is_dir = entry.is_dir()
+            except OSError:
+                is_dir = False
+            label = entry.name + ("/" if is_dir else "")
+            href = "/view?path=" + quote(str(entry), safe="")
+            items.append(
+                f'<li><a href="{html.escape(href, quote=True)}">{html.escape(label)}</a></li>'
+            )
+        if items:
+            body = '<ul class="listing">' + "".join(items) + "</ul>"
+            if len(entries) > MAX_VIEW_ENTRIES:
+                body += (
+                    f'<p class="meta">Showing first {MAX_VIEW_ENTRIES} of '
+                    f"{len(entries)} items.</p>"
+                )
+        else:
+            body = '<p class="meta">This folder is empty.</p>'
+        return 200, view_page(
+            path.name or str(path), str(path), f"{len(entries)} item(s)", body
+        )
+    if not path.is_file():
+        return 404, view_page(
+            path.name or str(path), str(path), "Not a regular file.", ""
+        )
+    try:
+        size = path.stat().st_size
+    except OSError as error:
+        detail = f"Cannot read file: {error.strerror or error}"
+        return 500, view_page(path.name or str(path), str(path), detail, "")
+    if size > MAX_VIEW_BYTES:
+        detail = (
+            f"File is too large to preview ({size:,} bytes; "
+            f"limit {MAX_VIEW_BYTES:,})."
+        )
+        return 413, view_page(path.name or str(path), str(path), detail, "")
+    try:
+        data = path.read_bytes()
+    except PermissionError:
+        return 403, view_page(path.name or str(path), str(path), "Permission denied.", "")
+    except OSError as error:
+        detail = f"Cannot read file: {error.strerror or error}"
+        return 500, view_page(path.name or str(path), str(path), detail, "")
+    if b"\x00" in data[:8192]:
+        body = '<p class="meta">Binary file — preview is not available.</p>'
+        return 200, view_page(
+            path.name or str(path), str(path), f"{size:,} bytes · binary", body
+        )
+    text = data.decode("utf-8", errors="replace")
+    line_count = text.count("\n") + (1 if text else 0)
+    body = "<pre>" + html.escape(text) + "</pre>"
+    return 200, view_page(
+        path.name or str(path),
+        str(path),
+        f"{size:,} bytes · {line_count:,} lines",
+        body,
+    )
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "OpenCodeVoice/1.1"
 
-    def _send(self, code, body, content_type="application/json; charset=utf-8", cache="no-store"):
+    def _send(
+        self,
+        code,
+        body,
+        content_type="application/json; charset=utf-8",
+        cache="no-store",
+        headers=None,
+    ):
         if isinstance(body, str):
             body = body.encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache)
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -599,6 +752,21 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, (ROOT / "app.js").read_bytes(), "text/javascript; charset=utf-8")
         elif path == "/health":
             self._send(200, '{"ok":true}')
+        elif path == "/view":
+            query = parse_qs(urlparse(self.path).query)
+            requested = query.get("path", [""])[0]
+            resolved, error = resolve_view_path(requested)
+            if error:
+                page = view_page("Invalid path", requested[:500], error, "")
+                self._send(400, page, "text/html; charset=utf-8", headers=VIEW_HEADERS)
+            elif not resolved.exists():
+                page = view_page(
+                    "Not found", str(resolved), "No such file or folder.", ""
+                )
+                self._send(404, page, "text/html; charset=utf-8", headers=VIEW_HEADERS)
+            else:
+                code, page = render_view(resolved)
+                self._send(code, page, "text/html; charset=utf-8", headers=VIEW_HEADERS)
         elif path == "/target":
             session_id, cwd = active_session()
             if not session_id:

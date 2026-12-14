@@ -31,7 +31,7 @@ Realtime **Gemini Live voice** for [OpenCode](https://opencode.ai) on Android/Te
 - **Notification controls** — Mute / End from the notification shade while a call runs.
 - **Optional TTS plugin** — OpenCode chat replies can be spoken in the terminal, automatically muted during voice calls.
 - **Conversation continuity** — the visible transcript is stored on the device, restored after a reload/restart, and injected into new Gemini sessions after focus loss or a reconnect. A two-tap **Clear** button resets it.
-- **Tappable links** — URLs in messages are clickable; labeled tool and Markdown links also show the full URL underneath as a second tap target.
+- **Tappable links** — URLs in messages are clickable; local file paths get a **View file** link underneath that opens the built-in `/view` route, and labeled tool and Markdown links also show the full URL underneath as a second tap target.
 - **Local bridge, cloud voice** — the bridge binds to `127.0.0.1` and the Gemini key stays in OpenCode's credential store; microphone audio and the latest transcript context are sent to Google Gemini Live.
 
 ## Architecture
@@ -49,6 +49,7 @@ Realtime **Gemini Live voice** for [OpenCode](https://opencode.ai) on Android/Te
 │  • POST /session  → opencode api …/voice/session (ephemeral token)    │
 │  • POST /ask      → OpenCode prompt + wait API                        │
 │  • POST /open-*   → Android intents / aapt2 launcher lookup           │
+│  • GET  /view     → local file/folder viewer (Termux home only)       │
 │  • /state, /call  → notification controls + TTS mute marker          │
 └────────────────────────────────┬──────────────────────────────────────┘
                                  │ opencode CLI / local service
@@ -189,6 +190,7 @@ opencode api post /api/location/reload
 ## Security & privacy
 
 - The bridge binds to **127.0.0.1**; it is not reachable from other devices.
+- The local `/view` route renders files and folder listings only inside the Termux home folder (paths are resolved and checked, previews are capped at 2 MB, and HTML is escaped).
 - **Cloud voice:** microphone audio is sent to Google Gemini Live. On every new session/reconnect, the latest ~12,000 characters of the visible transcript are also sent to Gemini as system context. Clear in the header starts a new transcript.
 - Gemini keys stay in OpenCode's credential store; the bridge requests **single-use ephemeral tokens** for each call. No API keys, tokens, logs, PIDs, or caches are committed (`.gitignore`).
 - `ask_opencode` sends prompts to your **sole running** OpenCode session, or the **latest** one if there is no single active session. It can edit files or run tools under your OpenCode permissions; the voice assistant is *instructed* to confirm destructive changes — see [Permissions](#permissions).

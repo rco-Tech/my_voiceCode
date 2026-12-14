@@ -150,7 +150,7 @@
     return what
   }
 
-  const URL_RE = /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<>()]+)/g
+  const URL_RE = /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<>()]+)|(~\/[A-Za-z0-9._@%+~-]+(?:\/[A-Za-z0-9._@%+~-]+)*)|((?<![\w:/=])\/(?:[A-Za-z0-9._@%+~-]+\/)*[A-Za-z0-9._@%+~-]+)|((?<![\w:/=~.-])(?:[A-Za-z0-9._@%+~-]+\/)+[A-Za-z0-9._@%+~-]+\.[A-Za-z][A-Za-z0-9]{0,9})/g
 
   function makeLink(className, url, label) {
     const link = document.createElement("a")
@@ -160,6 +160,10 @@
     link.rel = "noopener noreferrer"
     link.textContent = label
     return link
+  }
+
+  function fileViewUrl(filePath) {
+    return "/view?path=" + encodeURIComponent(filePath)
   }
 
   function renderRichText(el, raw) {
@@ -174,7 +178,7 @@
         block.appendChild(makeLink("inline-link", match[2], match[1]))
         block.appendChild(makeLink("link-url", match[2], match[2]))
         el.appendChild(block)
-      } else {
+      } else if (match[3] !== undefined) {
         let url = match[3]
         let trailing = ""
         const punctuation = url.match(/[.,;:!?]+$/)
@@ -184,6 +188,20 @@
         }
         el.appendChild(makeLink("inline-link", url, url))
         if (trailing) el.appendChild(document.createTextNode(trailing))
+      } else {
+        const rawPath = match[4] ?? match[5] ?? match[6] ?? ""
+        let filePath = rawPath
+        let trailing = ""
+        const punctuation = filePath.match(/[.,;:!?]+$/)
+        if (punctuation) {
+          trailing = punctuation[0]
+          filePath = filePath.slice(0, -trailing.length)
+        }
+        el.appendChild(document.createTextNode(filePath + trailing))
+        const block = document.createElement("span")
+        block.className = "link-block"
+        block.appendChild(makeLink("inline-link file-link", fileViewUrl(filePath), "View file"))
+        el.appendChild(block)
       }
       last = index + match[0].length
     }
