@@ -8,6 +8,7 @@ Google Maps, and opening links. Binds to localhost only.
 
 import html
 import json
+import mimetypes
 import os
 import re
 import subprocess
@@ -38,7 +39,9 @@ SYSTEM_INSTRUCTION = (
     "Settings, Chrome, and so on) or package name. Use open_maps to start Google Maps "
     "navigation to a destination. If the destination is not a full street address, ask "
     "for the street and city before calling it. Use open_url to open an http(s) link in "
-    "the phone browser. If Maps shows a route preview instead of starting navigation, "
+    "the phone browser. Use open_file to open a local file path in the phone's default "
+    "Android app for that file type, such as a text editor for a README or source file. "
+    "If Maps shows a route preview instead of starting navigation, "
     "tell the user to tap Start. If Maps does not open automatically, tell the user to "
     "tap the Maps link in the transcript. Always answer in English, even if the "
     "user's accent is unclear or they speak another language. If the conversation "
@@ -101,6 +104,25 @@ TOOLS = [
                         }
                     },
                     "required": ["url"],
+                },
+            },
+            {
+                "name": "open_file",
+                "description": (
+                    "Open a local file in the phone's default Android app for that "
+                    "file type (for example a text editor for code or a viewer for PDFs "
+                    "and images). Use when the user asks to open or edit a project file "
+                    "with the default app."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "path": {
+                            "type": "STRING",
+                            "description": "Absolute or home-relative path to the local file.",
+                        }
+                    },
+                    "required": ["path"],
                 },
             },
             {
@@ -597,7 +619,60 @@ def resolve_view_path(raw_path):
     return resolved, None
 
 
-def view_page(title, path_text, meta, body):
+def guess_mime_type(path):
+    guessed, _ = mimetypes.guess_type(str(path))
+    if guessed:
+        return guessed
+    try:
+        sample = path.read_bytes()[:4096]
+    except OSError:
+        return "application/octet-stream"
+    if b"\x00" in sample:
+        return "application/octet-stream"
+    return "text/plain"
+
+
+def open_file(raw_path):
+    resolved, error = resolve_view_path(raw_path)
+    if error:
+        return False, error, None
+    if not resolved.exists():
+        return False, "File not found.", None
+    if not resolved.is_file():
+        return False, "Only files can be opened in another app.", None
+    mime = guess_mime_type(resolved)
+    try:
+        proc = run_cmd(
+            ["termux-open", "--view", "--content-type", mime, str(resolved)],
+            OPEN_TIMEOUT,
+        )
+    except FileNotFoundError:
+        return False, "termux-open is not installed. Install the termux-api package.", None
+    except subprocess.TimeoutExpired:
+        return False, "Opening the file timed out.", None
+    except Exception as error:  # noqa: BLE001
+        return False, str(error), None
+    output = ((proc.stdout or "") + (proc.stderr or "")).strip()
+    if proc.returncode != 0 or "Error" in output:
+        return False, output[:400] or "Could not open file in default app.", None
+    return True, f"Opened {resolved.name} with the default app ({mime}).", resolved
+
+
+def open_file_status(message):
+    lower = (message or "").lower()
+    if "not found" in lower:
+        return 404
+    if "invalid path" in lower or "only files" in lower:
+        return 400
+    return 502
+
+
+def open_in_app_button(path):
+    href = "/open-file?path=" + quote(str(path), safe="")
+    return f'<a class="action" href="{html.escape(href, quote=True)}">Open in default app</a>'
+
+
+def view_page(title, path_text, meta, body, actions=""):
     safe_title = html.escape(title)
     safe_path = html.escape(path_text)
     safe_meta = html.escape(meta)
@@ -618,6 +693,8 @@ def view_page(title, path_text, meta, body):
         "main{max-width:980px;margin:0 auto;"
         "padding:max(14px,env(safe-area-inset-top)) 14px max(24px,env(safe-area-inset-bottom))}"
         "header{margin-bottom:12px}"
+        ".head-row{display:flex;align-items:flex-start;justify-content:space-between;"
+        "gap:12px;flex-wrap:wrap}"
         "h1{margin:0 0 4px;font-size:18px;overflow-wrap:anywhere}"
         ".path{font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);"
         "overflow-wrap:anywhere}"
@@ -626,6 +703,10 @@ def view_page(title, path_text, meta, body):
         "border-radius:12px;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere;"
         "font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}"
         "a{color:var(--blue);text-decoration:underline;text-underline-offset:2px}"
+        ".action{display:inline-block;padding:8px 12px;border:1px solid #2a4a6b;"
+        "border-radius:999px;background:#16283d;color:var(--blue);text-decoration:none;"
+        "font-size:13px;white-space:nowrap}"
+        ".action:active{background:#1e3a5c}"
         ".listing{list-style:none;margin:0;padding:0;background:var(--panel);"
         "border:1px solid var(--line);border-radius:12px;overflow:hidden}"
         ".listing li{border-bottom:1px solid var(--line)}"
@@ -633,8 +714,9 @@ def view_page(title, path_text, meta, body):
         ".listing a{display:block;padding:11px 14px;text-decoration:none;overflow-wrap:anywhere}"
         ".listing a:active{background:#16283d}"
         "</style>\n</head>\n<body>\n<main>\n"
-        f'<header><h1>{safe_title}</h1><div class="path">{safe_path}</div>'
-        f'<div class="meta">{safe_meta}</div></header>\n'
+        f'<header><div class="head-row"><div><h1>{safe_title}</h1>'
+        f'<div class="path">{safe_path}</div><div class="meta">{safe_meta}</div></div>'
+        f"{actions}</div></header>\n"
         f"{body}\n"
         "</main>\n</body>\n</html>\n"
     )
@@ -677,28 +759,35 @@ def render_view(path):
         return 404, view_page(
             path.name or str(path), str(path), "Not a regular file.", ""
         )
+    action = open_in_app_button(path)
     try:
         size = path.stat().st_size
     except OSError as error:
         detail = f"Cannot read file: {error.strerror or error}"
-        return 500, view_page(path.name or str(path), str(path), detail, "")
+        return 500, view_page(path.name or str(path), str(path), detail, "", action)
     if size > MAX_VIEW_BYTES:
         detail = (
             f"File is too large to preview ({size:,} bytes; "
             f"limit {MAX_VIEW_BYTES:,})."
         )
-        return 413, view_page(path.name or str(path), str(path), detail, "")
+        return 413, view_page(path.name or str(path), str(path), detail, "", action)
     try:
         data = path.read_bytes()
     except PermissionError:
-        return 403, view_page(path.name or str(path), str(path), "Permission denied.", "")
+        return 403, view_page(
+            path.name or str(path), str(path), "Permission denied.", "", action
+        )
     except OSError as error:
         detail = f"Cannot read file: {error.strerror or error}"
-        return 500, view_page(path.name or str(path), str(path), detail, "")
+        return 500, view_page(path.name or str(path), str(path), detail, "", action)
     if b"\x00" in data[:8192]:
         body = '<p class="meta">Binary file — preview is not available.</p>'
         return 200, view_page(
-            path.name or str(path), str(path), f"{size:,} bytes · binary", body
+            path.name or str(path),
+            str(path),
+            f"{size:,} bytes · binary",
+            body,
+            action,
         )
     text = data.decode("utf-8", errors="replace")
     line_count = text.count("\n") + (1 if text else 0)
@@ -708,6 +797,7 @@ def render_view(path):
         str(path),
         f"{size:,} bytes · {line_count:,} lines",
         body,
+        action,
     )
 
 
@@ -767,6 +857,26 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 code, page = render_view(resolved)
                 self._send(code, page, "text/html; charset=utf-8", headers=VIEW_HEADERS)
+        elif path == "/open-file":
+            query = parse_qs(urlparse(self.path).query)
+            requested = query.get("path", [""])[0]
+            ok, message, resolved = open_file(requested)
+            if not ok:
+                page = view_page("Cannot open file", requested[:500], message, "")
+                self._send(
+                    open_file_status(message),
+                    page,
+                    "text/html; charset=utf-8",
+                    headers=VIEW_HEADERS,
+                )
+            else:
+                location = "/view?path=" + quote(str(resolved), safe="")
+                self._send(
+                    302,
+                    b"",
+                    "text/plain; charset=utf-8",
+                    headers={"Location": location},
+                )
         elif path == "/target":
             session_id, cwd = active_session()
             if not session_id:
@@ -975,6 +1085,14 @@ class Handler(BaseHTTPRequestHandler):
             ok, message = open_url(url)
             if not ok:
                 self._send(400 if "Invalid" in message or "Only" in message else 502, json.dumps({"error": message}))
+            else:
+                self._send(200, json.dumps({"ok": True, "message": message}))
+            return
+
+        if path == "/open-file":
+            ok, message, resolved = open_file(body.get("path"))
+            if not ok:
+                self._send(open_file_status(message), json.dumps({"error": message}))
             else:
                 self._send(200, json.dumps({"ok": True, "message": message}))
             return

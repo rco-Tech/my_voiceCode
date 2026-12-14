@@ -125,16 +125,29 @@
     text-underline-offset: 2px;
   }
   .what .link-block { display: block; margin: 4px 0; }
-  .what a.file-link {
+  .what .link-block.file-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .what a.file-link,
+  .what button.file-link {
+    appearance: none;
     display: inline-block;
     padding: 3px 9px;
     border: 1px solid #2a4a6b;
     border-radius: 999px;
     background: #16283d;
+    color: #8fc7ff;
+    font: inherit;
     font-size: 13px;
     text-decoration: none;
+    cursor: pointer;
   }
-  .what a.file-link:active { background: #1e3a5c; }
+  .what a.file-link:active,
+  .what button.file-link:active { background: #1e3a5c; }
+  .what button.file-link:disabled { opacity: .6; cursor: default; }
   .what .link-url {
     display: block;
     margin-top: 2px;
@@ -300,7 +313,7 @@
 <body>
 <main>
   <header>
-    <h1>my <span>voiceCode</span><span class="ver">v30</span></h1>
+    <h1>my <span>voiceCode</span><span class="ver">v31</span></h1>
     <div class="head-actions">
       <div id="status" class="status">Ready</div>
       <button id="clear" class="clear" type="button" aria-label="Clear transcript" title="Clear transcript">Clear</button>
@@ -335,6 +348,6 @@
 
   <pre id="debug" class="debug"></pre>
 </main>
-<script src="/app.js?v=30"></script>
+<script src="/app.js?v=31"></script>
 </body>
 </html>

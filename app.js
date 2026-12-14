@@ -166,6 +166,33 @@
     return "/view?path=" + encodeURIComponent(filePath)
   }
 
+  function makeFileOpenButton(filePath) {
+    const button = document.createElement("button")
+    button.type = "button"
+    button.className = "inline-link file-link"
+    button.textContent = "Open in app"
+    button.addEventListener("click", async () => {
+      if (button.disabled) return
+      button.disabled = true
+      button.textContent = "Opening…"
+      try {
+        await bridge("/open-file", { path: filePath })
+        button.textContent = "Opened"
+        setTimeout(() => {
+          if (!button.isConnected) return
+          button.disabled = false
+          button.textContent = "Open in app"
+        }, 1800)
+      } catch (error) {
+        button.disabled = false
+        button.textContent = "Open in app"
+        dbg("open_file error " + (error.message || error))
+        showError(error.message || String(error))
+      }
+    })
+    return button
+  }
+
   function renderRichText(el, raw) {
     el.textContent = ""
     let last = 0
@@ -199,8 +226,9 @@
         }
         el.appendChild(document.createTextNode(filePath + trailing))
         const block = document.createElement("span")
-        block.className = "link-block"
+        block.className = "link-block file-actions"
         block.appendChild(makeLink("inline-link file-link", fileViewUrl(filePath), "View file"))
+        block.appendChild(makeFileOpenButton(filePath))
         el.appendChild(block)
       }
       last = index + match[0].length
@@ -476,6 +504,26 @@
               ? "Opened " + url + " in Chrome. If it did not appear in the browser pane, tap the link in the transcript."
               : "I could not open it automatically (" + detail + "). Tell the user to tap the link in the transcript.",
           },
+        }
+      }
+
+      if (name === "open_file") {
+        const filePath = String(args.path || "").trim()
+        if (!filePath) return { id, name, response: { error: "No file path specified" } }
+        addToolLine("File: " + filePath)
+        dbg("open_file: " + filePath.slice(0, 140))
+        try {
+          const data = await bridge("/open-file", { path: filePath })
+          return {
+            id,
+            name,
+            response: {
+              result: data.message || "Opened " + filePath + " in the default app.",
+            },
+          }
+        } catch (error) {
+          dbg("open_file error " + (error.message || error))
+          return { id, name, response: { error: error.message || String(error) } }
         }
       }
 
