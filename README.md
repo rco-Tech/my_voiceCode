@@ -70,6 +70,8 @@ cd my_voiceCode
 
 `install.sh` copies the app to `~/.local/share/opencode-voice`, the helpers to `$PREFIX/bin`, the optional TTS plugin to `~/.config/opencode/plugins/`, and a Termux:Boot script.
 
+A static **GitHub Pages landing page** lives in [`docs/`](docs/index.html). It documents installation, split-screen, tools, and security, but the live voice app still runs locally from `voice-web`.
+
 Then:
 
 1. Connect Google in OpenCode (if not already):
@@ -190,6 +192,19 @@ my_voiceCode/
 ├── LICENSE
 └── README.md
 ```
+
+## GitHub Pages landing page
+
+`docs/` contains a self-contained static landing page (no build step). Publish it with GitHub Pages:
+
+1. Push `main` to GitHub.
+2. Open the repository → **Settings** → **Pages**.
+3. Under **Build and deployment**, set **Source** to **Deploy from a branch**.
+4. Set **Branch** to `main` and **Folder** to `/docs`, then click **Save**.
+5. Wait 1–2 minutes for the first deployment.
+6. Open **https://rco-tech.github.io/my_voiceCode/**.
+
+`docs/.nojekyll` disables Jekyll processing so the files are served as-is. The landing page is documentation only — the live PWA still runs at `http://127.0.0.1:8787` because it needs the local bridge.
 
 ## Development
 

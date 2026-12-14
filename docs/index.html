@@ -1,0 +1,620 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Gemini Live — voice for OpenCode on Android</title>
+<meta name="description" content="Realtime Gemini Live voice for OpenCode on Termux. A local PWA with a split-screen mini bar, Google Maps and app tools, and an ask_opencode tool for your active coding chat." />
+<meta name="theme-color" content="#0b0f14" />
+<meta property="og:title" content="Gemini Live — voice for OpenCode" />
+<meta property="og:description" content="Realtime voice for OpenCode on Android/Termux: split-screen mini bar, Maps/app tools, and ask_opencode." />
+<meta property="og:type" content="website" />
+<meta property="og:image" content="https://rco-tech.github.io/my_voiceCode/assets/icon-1024.png" />
+<meta name="twitter:card" content="summary_large_image" />
+<link rel="icon" type="image/png" href="assets/icon-192.png" />
+<link rel="apple-touch-icon" href="assets/icon-192.png" />
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #070b10;
+    --bg-soft: #0b111a;
+    --panel: #101823;
+    --panel-2: #0c141e;
+    --line: #223247;
+    --line-soft: rgba(120, 160, 200, .14);
+    --text: #e9eff8;
+    --muted: #93a6bd;
+    --green: #2fbf71;
+    --green-bright: #6ee7a4;
+    --blue: #5aa9ff;
+    --amber: #e0b45a;
+    --red: #ff8f8f;
+    --max: 1120px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(900px 480px at 18% -8%, rgba(47, 191, 113, .16), transparent 62%),
+      radial-gradient(800px 420px at 88% 4%, rgba(90, 169, 255, .14), transparent 60%),
+      var(--bg);
+    color: var(--text);
+    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--blue); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  img { max-width: 100%; }
+  code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .wrap { width: min(var(--max), 100%); margin: 0 auto; padding: 0 22px; }
+  .skip {
+    position: absolute; left: 12px; top: -60px; z-index: 100;
+    background: var(--green); color: #04100a; padding: 10px 14px; border-radius: 10px;
+    font-weight: 700;
+  }
+  .skip:focus { top: 12px; }
+
+  /* Header */
+  .site-header {
+    position: sticky; top: 0; z-index: 50;
+    background: rgba(7, 11, 16, .82);
+    border-bottom: 1px solid var(--line-soft);
+    backdrop-filter: blur(14px);
+  }
+  .header-inner { display: flex; align-items: center; justify-content: space-between; gap: 18px; min-height: 64px; }
+  .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--text); font-weight: 750; letter-spacing: .2px; }
+  .brand:hover { text-decoration: none; }
+  .brand img { width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--line); }
+  .brand b { color: var(--blue); }
+  nav { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+  nav a { color: var(--muted); font-size: 14px; font-weight: 550; }
+  nav a:hover { color: var(--text); text-decoration: none; }
+  nav .gh {
+    color: var(--text); border: 1px solid var(--line); padding: 7px 12px; border-radius: 999px;
+    background: #111a26;
+  }
+  nav .gh:hover { border-color: var(--green); }
+
+  /* Hero */
+  .hero {
+    display: grid; grid-template-columns: 1.08fr .92fr; gap: 48px; align-items: center;
+    padding-top: 74px; padding-bottom: 74px;
+  }
+  .eyebrow {
+    margin: 0 0 14px; color: var(--green-bright); font-size: 12px; font-weight: 750;
+    letter-spacing: .18em; text-transform: uppercase;
+  }
+  h1 { margin: 0 0 18px; font-size: clamp(2.4rem, 6vw, 4.35rem); line-height: 1.03; letter-spacing: -.035em; }
+  h1 span { color: var(--green-bright); }
+  .lede { margin: 0 0 24px; max-width: 56ch; color: var(--muted); font-size: clamp(1.03rem, 1.6vw, 1.2rem); }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 18px; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 12px 18px; border-radius: 999px; font-weight: 700; font-size: 15px;
+    border: 1px solid transparent; transition: transform .15s ease, border-color .15s ease, background .15s ease;
+  }
+  .btn:hover { text-decoration: none; transform: translateY(-1px); }
+  .btn.primary { background: var(--green); color: #04100a; box-shadow: 0 10px 30px rgba(47, 191, 113, .22); }
+  .btn.ghost { background: #101a26; border-color: var(--line); color: var(--text); }
+  .btn.ghost:hover { border-color: var(--green); }
+  .micro { color: var(--muted); font-size: 13.5px; max-width: 58ch; margin: 0; }
+  .micro code { color: var(--green-bright); background: #0b1a13; padding: 2px 6px; border-radius: 6px; }
+
+  /* Device mock */
+  .hero-device { display: flex; justify-content: center; }
+  .phone {
+    width: min(360px, 100%);
+    background: linear-gradient(180deg, #1a2634, #0b1017);
+    border: 1px solid #2c3f55;
+    border-radius: 34px;
+    padding: 10px;
+    box-shadow: 0 30px 80px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255,255,255,.06);
+  }
+  .phone-screen {
+    background: radial-gradient(120% 80% at 50% 0%, #14202d 0%, #0b0f14 62%);
+    border-radius: 26px; overflow: hidden; border: 1px solid #1c2a3a;
+  }
+  .p-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 14px 10px; }
+  .p-title { font-weight: 750; font-size: 16px; }
+  .p-title b { color: var(--blue); }
+  .p-ver { color: var(--muted); font-size: 9px; margin-left: 5px; }
+  .p-status {
+    color: var(--green); font-size: 10px; border: 1px solid #1d5c39; background: #0f2418;
+    border-radius: 999px; padding: 3px 8px;
+  }
+  .p-chat {
+    margin: 0 10px; padding: 10px; border: 1px solid var(--line); border-radius: 15px;
+    background: linear-gradient(180deg, #121821, #0e141c); min-height: 240px;
+    display: flex; flex-direction: column; gap: 9px;
+  }
+  .p-msg { display: grid; grid-template-columns: 44px 1fr; gap: 8px; font-size: 12px; line-height: 1.45; }
+  .p-who { font-size: 9px; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); padding-top: 3px; }
+  .p-who.user { color: var(--green); }
+  .p-who.model { color: var(--blue); }
+  .p-who.tool { color: var(--amber); }
+  .p-link {
+    color: #b9dcff; background: #16283d; border: 1px solid #2a4a6b; border-radius: 999px;
+    padding: 3px 9px; display: inline-block; font-size: 11.5px;
+  }
+  .p-dock { padding: 10px; display: flex; flex-direction: column; gap: 7px; }
+  .p-mini {
+    display: grid; grid-template-columns: 1fr 1.15fr 1fr 1fr; gap: 5px; align-items: center;
+    background: rgba(11, 18, 26, .97); border: 1px solid #1d5c39; border-radius: 999px; padding: 5px;
+  }
+  .p-live { background: #14532d; color: #9af0c2; border-radius: 999px; font-size: 10px; font-weight: 750; padding: 6px 4px; text-align: center; }
+  .p-wave {
+    display: flex; align-items: center; justify-content: center; gap: 3px;
+    background: #08130d; border: 1px solid #2fbf71; border-radius: 999px; height: 32px;
+  }
+  .p-wave i {
+    display: block; width: 3px; border-radius: 3px; background: var(--green);
+    animation: wave 1.25s ease-in-out infinite;
+  }
+  .p-wave i:nth-child(1) { height: 7px; animation-delay: -.9s; }
+  .p-wave i:nth-child(2) { height: 14px; animation-delay: -.6s; }
+  .p-wave i:nth-child(3) { height: 23px; animation-delay: -.3s; }
+  .p-wave i:nth-child(4) { height: 13px; animation-delay: -.75s; }
+  .p-wave i:nth-child(5) { height: 8px; animation-delay: -1.05s; }
+  @keyframes wave { 0%,100% { transform: scaleY(.5); } 50% { transform: scaleY(1.25); } }
+  .p-btn { background: #223041; color: var(--muted); border-radius: 999px; font-size: 10px; font-weight: 700; padding: 7px 4px; text-align: center; }
+  .p-btn.danger { background: #3a1a1e; color: #ffb4b4; }
+  .p-vol { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 10px; padding: 0 5px; }
+  .p-track { flex: 1; height: 4px; border-radius: 999px; background: #1c2a3a; position: relative; }
+  .p-track i { position: absolute; left: 0; top: 0; bottom: 0; width: 50%; border-radius: 999px; background: var(--green); }
+  .p-track::after {
+    content: ""; position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; border-radius: 50%;
+    background: #e9eff8; transform: translate(-50%, -50%);
+  }
+
+  /* Sections */
+  section { padding: 58px 0; border-top: 1px solid var(--line-soft); }
+  .section-head { max-width: 760px; margin-bottom: 26px; }
+  .section-head .eyebrow { margin-bottom: 8px; }
+  h2 { margin: 0 0 10px; font-size: clamp(1.6rem, 3.2vw, 2.2rem); letter-spacing: -.02em; }
+  .section-head p { margin: 0; color: var(--muted); }
+  .grid { display: grid; gap: 14px; }
+  .grid.three { grid-template-columns: repeat(3, 1fr); }
+  .grid.two { grid-template-columns: repeat(2, 1fr); }
+  .card {
+    background: linear-gradient(180deg, rgba(18, 27, 39, .9), rgba(10, 16, 24, .9));
+    border: 1px solid var(--line); border-radius: 16px; padding: 20px;
+  }
+  .card h3 { margin: 0 0 7px; font-size: 1.02rem; }
+  .card p { margin: 0; color: var(--muted); font-size: 14.5px; }
+  .ico {
+    width: 38px; height: 38px; display: grid; place-items: center; border-radius: 11px;
+    background: #0d1d15; border: 1px solid #1d5c39; font-size: 19px; margin-bottom: 12px;
+  }
+  .ico.blue { background: #0d1826; border-color: #1e4166; }
+  .ico.amber { background: #1e1a0e; border-color: #5c4a1d; }
+
+  /* How it works */
+  .flow { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: 12px; align-items: stretch; }
+  .flow .card { min-height: 150px; }
+  .flow .arrow { display: grid; place-items: center; color: var(--green); font-size: 24px; }
+  .flow .card .tag { font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  .flow .card strong { display: block; margin: 4px 0 6px; }
+
+  /* Code + steps */
+  .steps { display: grid; gap: 18px; counter-reset: step; }
+  .step {
+    display: grid; grid-template-columns: 46px 1fr; gap: 14px; align-items: start;
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 16px; padding: 18px;
+  }
+  .step::before {
+    counter-increment: step; content: counter(step);
+    width: 46px; height: 46px; display: grid; place-items: center; border-radius: 13px;
+    background: #0f2418; color: var(--green-bright); border: 1px solid #1d5c39;
+    font-weight: 800; font-size: 18px;
+  }
+  .step h3 { margin: 2px 0 6px; font-size: 1.02rem; }
+  .step p { margin: 0 0 10px; color: var(--muted); font-size: 14.5px; }
+  .step p:last-child { margin-bottom: 0; }
+  .code {
+    position: relative; background: #070d14; border: 1px solid var(--line); border-radius: 12px;
+    margin: 8px 0 10px; overflow: hidden;
+  }
+  .code pre { margin: 0; padding: 14px 16px; overflow-x: auto; font-size: 13px; line-height: 1.55; color: #cfe1f4; }
+  .code .copy {
+    position: absolute; top: 8px; right: 8px; background: #162230; color: var(--muted);
+    border: 1px solid var(--line); border-radius: 8px; padding: 4px 9px; font-size: 11px; cursor: pointer;
+  }
+  .code .copy:hover { color: var(--text); border-color: var(--green); }
+  .inline { color: var(--green-bright); background: #0b1a13; border: 1px solid #163d27; padding: 1px 6px; border-radius: 6px; font-size: .92em; }
+
+  /* Tools table */
+  .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 16px; }
+  table { width: 100%; border-collapse: collapse; min-width: 680px; background: var(--panel-2); }
+  th, td { text-align: left; padding: 13px 16px; border-bottom: 1px solid var(--line-soft); font-size: 14.5px; vertical-align: top; }
+  th { color: var(--muted); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; background: #0b121b; }
+  tr:last-child td { border-bottom: 0; }
+  td code { color: var(--green-bright); }
+
+  /* Split screen + security */
+  .callout {
+    display: grid; grid-template-columns: 44px 1fr; gap: 14px;
+    background: #0c1a22; border: 1px solid #1e4166; border-radius: 16px; padding: 18px;
+  }
+  .callout .ico { margin: 0; }
+  .callout p { margin: 0; color: var(--muted); font-size: 14.5px; }
+  .callout strong { color: var(--text); }
+  .split-list { margin: 0; padding-left: 20px; color: var(--muted); }
+  .split-list li { margin: 6px 0; }
+  .split-list li::marker { color: var(--green); }
+
+  /* FAQ */
+  details {
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 13px;
+    padding: 14px 16px; margin-bottom: 9px;
+  }
+  summary { cursor: pointer; font-weight: 650; color: var(--text); }
+  summary::marker { color: var(--green); }
+  details p { margin: 10px 0 0; color: var(--muted); font-size: 14.5px; }
+  details p:last-child { margin-bottom: 0; }
+
+  /* Footer */
+  footer { border-top: 1px solid var(--line-soft); padding: 28px 0 40px; color: var(--muted); font-size: 13px; }
+  .footer-inner { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px; align-items: center; }
+  .footer-inner a { color: var(--muted); }
+  .footer-inner a:hover { color: var(--text); }
+
+  @media (max-width: 920px) {
+    .hero { grid-template-columns: 1fr; gap: 36px; padding-top: 48px; padding-bottom: 54px; }
+    .hero-device { order: 2; }
+    .grid.three { grid-template-columns: 1fr 1fr; }
+    .flow { grid-template-columns: 1fr; }
+    .flow .arrow { display: none; }
+    nav { gap: 12px; }
+    nav a:not(.gh) { display: none; }
+  }
+  @media (max-width: 620px) {
+    .wrap { padding: 0 16px; }
+    .grid.three, .grid.two { grid-template-columns: 1fr; }
+    .step { grid-template-columns: 38px 1fr; gap: 10px; padding: 14px; }
+    .step::before { width: 38px; height: 38px; border-radius: 11px; font-size: 15px; }
+    .hero { padding-top: 36px; }
+    .p-chat { min-height: 210px; }
+    .header-inner { min-height: 58px; }
+    .brand span { font-size: 15px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    .p-wave i { animation: none; }
+    .btn { transition: none; }
+  }
+</style>
+</head>
+<body id="top">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="#top">
+      <img src="assets/icon-192.png" alt="" width="34" height="34" />
+      <span>Gemini <b>Live</b></span>
+    </a>
+    <nav aria-label="Main">
+      <a href="#features">Features</a>
+      <a href="#how">How it works</a>
+      <a href="#install">Install</a>
+      <a href="#split">Split screen</a>
+      <a href="#tools">Tools</a>
+      <a class="gh" href="https://github.com/rco-Tech/my_voiceCode">GitHub ↗</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero wrap" aria-labelledby="hero-title">
+    <div class="hero-copy">
+      <p class="eyebrow">OpenCode · Termux · Android</p>
+      <h1 id="hero-title">Talk to your <span>codebase.</span></h1>
+      <p class="lede">
+        Realtime voice for OpenCode on your phone. A local PWA with a split-screen mini bar,
+        Google Maps and app tools, and an <code>ask_opencode</code> tool that talks to your
+        active coding chat.
+      </p>
+      <div class="actions">
+        <a class="btn primary" href="http://127.0.0.1:8787" target="_blank" rel="noopener">Open local PWA</a>
+        <a class="btn ghost" href="https://github.com/rco-Tech/my_voiceCode">View source</a>
+      </div>
+      <p class="micro">
+        This page is hosted on GitHub Pages. The live app runs on your phone at
+        <code>127.0.0.1:8787</code> — it needs the local bridge and your Gemini credentials.
+      </p>
+    </div>
+
+    <div class="hero-device" aria-label="Preview of the Gemini Live interface">
+      <div class="phone">
+        <div class="phone-screen">
+          <div class="p-head">
+            <span class="p-title">Gemini <b>Live</b><span class="p-ver">v22</span></span>
+            <span class="p-status">Listening</span>
+          </div>
+          <div class="p-chat">
+            <div class="p-msg"><span class="p-who user">You</span><span>Open Google Maps and drive me to Birmingham New Street station.</span></div>
+            <div class="p-msg"><span class="p-who tool">Tool</span><span><span class="p-link">Maps: Birmingham New Street Station</span></span></div>
+            <div class="p-msg"><span class="p-who model">Gemini</span><span>Route sent. If you see a preview, just tap Start.</span></div>
+            <div class="p-msg"><span class="p-who user">You</span><span>Open Amazon and tell me what’s in my basket.</span></div>
+            <div class="p-msg"><span class="p-who model">Gemini</span><span>I’ve opened Amazon. I can’t tap inside it, so check the basket there.</span></div>
+          </div>
+          <div class="p-dock">
+            <div class="p-mini">
+              <span class="p-live">● Live</span>
+              <span class="p-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+              <span class="p-btn">Mute</span>
+              <span class="p-btn danger">End</span>
+            </div>
+            <div class="p-vol"><span>🔊</span><span class="p-track"><i></i></span><span>50%</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="features" class="wrap" aria-labelledby="features-title">
+    <div class="section-head">
+      <p class="eyebrow">Features</p>
+      <h2 id="features-title">Voice that stays out of the way</h2>
+      <p>Built for a phone in split-screen: the call keeps running while Maps, Amazon, or your browser is open above.</p>
+    </div>
+    <div class="grid three">
+      <article class="card">
+        <div class="ico">🎙️</div>
+        <h3>Realtime Gemini Live</h3>
+        <p>Low-latency audio-to-audio over a single-use ephemeral token. Talk naturally, interrupt, and hear replies as they happen.</p>
+      </article>
+      <article class="card">
+        <div class="ico blue">🪟</div>
+        <h3>Split-screen mini bar</h3>
+        <p>A compact strip with Call · waveform · Mute · End. Container queries keep the controls visible even in a very short pane.</p>
+      </article>
+      <article class="card">
+        <div class="ico">💬</div>
+        <h3>Ask your OpenCode chat</h3>
+        <p>“Ask OpenCode what project I’m working on.” The bridge queues a prompt in your active session, waits for the reply, and Gemini speaks it.</p>
+      </article>
+      <article class="card">
+        <div class="ico amber">🗺️</div>
+        <h3>Phone tools</h3>
+        <p>Open Maps routes, launch installed apps by name or package, and open web links. Tool calls appear as tappable pills in the transcript.</p>
+      </article>
+      <article class="card">
+        <div class="ico blue">📱</div>
+        <h3>Installable PWA</h3>
+        <p>Install from the browser with the Gemini Live icon. Works as a standalone app; the local bridge starts with <code>voice-web</code>.</p>
+      </article>
+      <article class="card">
+        <div class="ico">🔒</div>
+        <h3>Local-only security</h3>
+        <p>The bridge binds to <code>127.0.0.1</code>. Gemini keys stay in OpenCode’s credential store; the page only receives ephemeral tokens.</p>
+      </article>
+    </div>
+  </section>
+
+  <section id="how" class="wrap" aria-labelledby="how-title">
+    <div class="section-head">
+      <p class="eyebrow">How it works</p>
+      <h2 id="how-title">Three pieces, all on your phone</h2>
+      <p>Audio goes straight from the browser to Google. The local bridge handles credentials and tools.</p>
+    </div>
+    <div class="flow">
+      <div class="card">
+        <span class="tag">01 · Browser</span>
+        <strong>PWA</strong>
+        <p>Captures PCM16 microphone audio, plays 24 kHz replies, shows captions and tool pills.</p>
+      </div>
+      <div class="arrow" aria-hidden="true">→</div>
+      <div class="card">
+        <span class="tag">02 · Localhost</span>
+        <strong>Python bridge</strong>
+        <p>Mints ephemeral Gemini tokens through OpenCode, runs <code>ask_opencode</code>, Maps, URL and app tools.</p>
+      </div>
+      <div class="arrow" aria-hidden="true">→</div>
+      <div class="card">
+        <span class="tag">03 · OpenCode</span>
+        <strong>Session + Google</strong>
+        <p>Your active chat, project files, past sessions, and the Google Gemini Live endpoint.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="install" class="wrap" aria-labelledby="install-title">
+    <div class="section-head">
+      <p class="eyebrow">Install</p>
+      <h2 id="install-title">Up and running in a few minutes</h2>
+      <p>Everything runs in Termux. No cloud server, no keys in the web app.</p>
+    </div>
+
+    <div class="steps">
+      <div class="step">
+        <div>
+          <h3>Install Termux dependencies</h3>
+          <p>Python for the bridge, <code>aapt2</code> to find app launchers, and Termux:API for speech, TTS, and notifications.</p>
+          <div class="code"><button class="copy" type="button">Copy</button><pre><code>pkg update
+pkg install python curl aapt2 termux-api</code></pre></div>
+        </div>
+      </div>
+
+      <div class="step">
+        <div>
+          <h3>Clone and install</h3>
+          <p>The installer copies the app, helpers, TTS plugin, and optional boot script.</p>
+          <div class="code"><button class="copy" type="button">Copy</button><pre><code>git clone https://github.com/rco-Tech/my_voiceCode.git
+cd my_voiceCode
+./install.sh</code></pre></div>
+        </div>
+      </div>
+
+      <div class="step">
+        <div>
+          <h3>Connect Google in OpenCode</h3>
+          <p>Use a Gemini API key from <a href="https://aistudio.google.com/apikey">Google AI Studio</a>. It is stored by OpenCode, not in this repo.</p>
+          <div class="code"><button class="copy" type="button">Copy</button><pre><code>/connect → Google → Gemini API key</code></pre></div>
+          <p>Then reload if models don’t appear: <code class="inline">opencode api post /api/location/reload</code>.</p>
+        </div>
+      </div>
+
+      <div class="step">
+        <div>
+          <h3>Start the bridge and open the PWA</h3>
+          <p>This starts the local server in the background and opens <code>127.0.0.1:8787</code>.</p>
+          <div class="code"><button class="copy" type="button">Copy</button><pre><code>voice-web</code></pre></div>
+          <p>Tap <strong>Call</strong>, allow the microphone, and talk. Stop it later with <code class="inline">voice-web-stop</code>.</p>
+        </div>
+      </div>
+
+      <div class="step">
+        <div>
+          <h3>Install it as an app</h3>
+          <p>In Chrome: <strong>⋮ → Install app</strong> / <strong>Add to Home screen</strong>. In Samsung Internet: <strong>Add page to → Home screen</strong>. The Gemini Live icon opens standalone.</p>
+        </div>
+      </div>
+
+      <div class="step">
+        <div>
+          <h3>Keep it alive</h3>
+          <p>Open the <strong>Termux:Boot</strong> app once to enable the boot script, or start <code class="inline">voice-web</code> after each reboot. The server binds to localhost only.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="split" class="wrap" aria-labelledby="split-title">
+    <div class="section-head">
+      <p class="eyebrow">Split screen</p>
+      <h2 id="split-title">Voice on top, Maps below</h2>
+      <p>Samsung split-screen keeps the mini bar reachable while another app is in front.</p>
+    </div>
+    <div class="grid two">
+      <div class="card">
+        <h3>Set it up once</h3>
+        <ol class="split-list">
+          <li>Open Gemini Live.</li>
+          <li>Open <strong>Recents</strong> (Ⅲ or swipe up and hold).</li>
+          <li>Tap the Gemini Live app icon → <strong>Open in split screen view</strong>.</li>
+          <li>Choose Google Maps, Samsung Internet, or Amazon as the second app.</li>
+          <li>Drag the divider so the voice pane is a small strip; it adapts automatically.</li>
+        </ol>
+      </div>
+      <div class="card">
+        <h3>Make it an App pair</h3>
+        <p>In Recents, tap the app’s ⋮ menu → <strong>Add to App pair</strong>. Next time both apps open together with one tap.</p>
+        <p style="margin-top:10px; color: var(--muted); font-size: 13.5px;">
+          Tip: Samsung Internet handles voice-opened links as real tabs better than Chrome, which may use a Custom Tab sheet.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section id="tools" class="wrap" aria-labelledby="tools-title">
+    <div class="section-head">
+      <p class="eyebrow">Tools</p>
+      <h2 id="tools-title">What the voice assistant can do</h2>
+      <p>Gemini decides when to use a tool. Results are spoken and shown in the transcript.</p>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Tool</th><th>Action</th><th>Say</th></tr></thead>
+        <tbody>
+          <tr><td><code>ask_opencode</code></td><td>Sends a prompt to your active/latest OpenCode session and returns the reply.</td><td>“Ask OpenCode what project I’m working on.”</td></tr>
+          <tr><td><code>open_maps</code></td><td>Sends a Google Maps driving route to a destination.</td><td>“Open Google Maps and drive me to Birmingham New Street station.”</td></tr>
+          <tr><td><code>open_url</code></td><td>Opens an http(s) link in the browser.</td><td>“Open the BBC website.”</td></tr>
+          <tr><td><code>open_app</code></td><td>Launches an installed app by name or package.</td><td>“Open Amazon.” / “Open com.spotify.music.”</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout" style="margin-top:16px;">
+      <div class="ico amber">↗</div>
+      <p><strong>Android may require one tap.</strong> Background apps can’t launch activities; the tool pill in the transcript is a large, reliable tap target. If Maps shows a route preview, tap <strong>Start</strong>.</p>
+    </div>
+  </section>
+
+  <section id="security" class="wrap" aria-labelledby="security-title">
+    <div class="section-head">
+      <p class="eyebrow">Security</p>
+      <h2 id="security-title">Local by design</h2>
+    </div>
+    <div class="grid three">
+      <div class="card">
+        <div class="ico">🏠</div>
+        <h3>127.0.0.1 only</h3>
+        <p>The bridge is not exposed to your LAN or the internet. Nothing leaves the phone except the Gemini audio stream.</p>
+      </div>
+      <div class="card">
+        <div class="ico blue">🔑</div>
+        <h3>No keys in the page</h3>
+        <p>OpenCode holds the Gemini credential. Each call gets a single-use ephemeral token; the browser never sees your long-lived key.</p>
+      </div>
+      <div class="card">
+        <div class="ico amber">🛡️</div>
+        <h3>Your permissions still apply</h3>
+        <p><code>ask_opencode</code> can trigger OpenCode actions. Destructive changes should be confirmed, and OpenCode’s permission prompts still apply.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="faq" class="wrap" aria-labelledby="faq-title">
+    <div class="section-head">
+      <p class="eyebrow">FAQ</p>
+      <h2 id="faq-title">Common questions</h2>
+    </div>
+    <details>
+      <summary>Can I install the live app from this GitHub Pages link?</summary>
+      <p>No. This page is documentation. The voice app needs the local Python bridge for <code>/session</code>, <code>/ask</code>, and the app tools, so it must be served from <code>http://127.0.0.1:8787</code>. Install the PWA there after running <code>voice-web</code>.</p>
+    </details>
+    <details>
+      <summary>Where is my Gemini API key stored?</summary>
+      <p>In OpenCode’s credential store. The repository contains no keys, and the page only receives short-lived ephemeral tokens minted by the bridge.</p>
+    </details>
+    <details>
+      <summary>Why do I sometimes have to tap a link?</summary>
+      <p>Android blocks background apps from launching activities. The page tries automatically, but the tool pill is the reliable fallback and always works with one tap.</p>
+    </details>
+    <details>
+      <summary>Why does Chrome open a Custom Tab sheet?</summary>
+      <p>Chrome routes external links to a sheet by default. Samsung Internet opens real tabs, which works better in a split-screen pair.</p>
+    </details>
+    <details>
+      <summary>There’s no sound. What should I check?</summary>
+      <p>Use the in-page volume slider and the <strong>Test sound</strong> button. Hardware volume keys control Android streams; the call stream can be low. Raise the volume while the test tone plays.</p>
+    </details>
+    <details>
+      <summary>How do I stop or restart the bridge?</summary>
+      <p><code>voice-web-stop</code> stops it and releases the wake lock. <code>voice-web</code> starts it again. The ongoing notification can also mute or end a call.</p>
+    </details>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap footer-inner">
+    <span>MIT © <span id="year">2026</span> rco-Tech · Gemini Live for OpenCode</span>
+    <span>
+      <a href="https://github.com/rco-Tech/my_voiceCode">Repository</a> ·
+      <a href="https://github.com/rco-Tech/my_voiceCode/issues">Issues</a> ·
+      <a href="https://github.com/rco-Tech/my_voiceCode/blob/main/LICENSE">License</a>
+    </span>
+  </div>
+</footer>
+
+<script>
+  document.querySelectorAll(".code").forEach((block) => {
+    const button = block.querySelector(".copy");
+    const code = block.querySelector("code");
+    if (!button || !code) return;
+    button.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(code.innerText);
+        button.textContent = "Copied ✓";
+      } catch {
+        button.textContent = "Copy failed";
+      }
+      setTimeout(() => (button.textContent = "Copy"), 1600);
+    });
+  });
+  const year = document.getElementById("year");
+  if (year) year.textContent = String(new Date().getFullYear());
+</script>
+</body>
+</html>
