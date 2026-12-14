@@ -9,7 +9,7 @@ Realtime **Gemini Live voice** for [OpenCode](https://opencode.ai) on Android/Te
 ## Features
 
 - **Realtime voice conversation** with Gemini 3.8 Live over a server-brokered WebSocket session.
-- **Installable PWA** with a home-screen icon, dark UI, waveform, and a compact split-screen mode.
+- **Installable PWA (installs as my voiceCode)** with a home-screen icon, dark UI, waveform, and a compact split-screen mode.
 - **Split-screen friendly**: a fixed mini bar (`Call · wave · Mute · End`) survives Samsung split-screen; the transcript auto-scrolls and stays scrollable.
 - **Voice tools**
   - `ask_opencode` — sends a request to your active OpenCode chat and speaks its reply.
@@ -85,7 +85,7 @@ Then:
    ```
    It starts the server detached and opens `http://127.0.0.1:8787`.
 3. Tap **Call**, allow the microphone, and talk.
-4. **Install the PWA**: Chrome menu → *Install app* / *Add to Home screen*; Samsung Internet → *Add page to* → *Home screen*.
+4. **Install the PWA (my voiceCode)**: Chrome menu → *Install app* / *Add to Home screen*; Samsung Internet → *Add page to* → *Home screen*.
 5. **Split screen** (Samsung): open Gemini Live, open Recents, tap the app icon → *Open in split screen view*, choose Maps/Samsung Internet. Save it as an **App pair** for one-tap launching.
 
 ## Voice tools

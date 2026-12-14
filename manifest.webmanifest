@@ -1,7 +1,7 @@
 {
-  "name": "Gemini Live — OpenCode Voice",
-  "short_name": "Gemini Live",
-  "description": "Realtime Gemini voice assistant with OpenCode and phone tools.",
+  "name": "my voiceCode — OpenCode Voice",
+  "short_name": "my voiceCode",
+  "description": "Realtime voice assistant for OpenCode with Gemini Live, phone tools, and a split-screen mini bar.",
   "id": "/",
   "start_url": "/",
   "scope": "/",

@@ -24,7 +24,7 @@ ASK_TIMEOUT = 180
 OPEN_TIMEOUT = 20
 
 SYSTEM_INSTRUCTION = (
-    "You are the realtime voice assistant for OpenCode on the user's Android phone. "
+    "You are the realtime voice assistant for my voiceCode, an OpenCode coding assistant on the user's Android phone. "
     "You have tools. Use ask_opencode for anything about the user's project, files, "
     "code, or past chat history: the OpenCode agent can see the project and search "
     "past sessions. Use open_app to open an installed app by name (WhatsApp, YouTube, "
@@ -677,7 +677,7 @@ class Handler(BaseHTTPRequestHandler):
                                 "--priority",
                                 "low",
                                 "-t",
-                                "Gemini Live",
+                                "my voiceCode",
                                 "-c",
                                 "Call in progress",
                                 "--button1",
@@ -756,7 +756,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    print(f"Gemini Live voice: http://127.0.0.1:{PORT}")
+    print(f"my voiceCode voice: http://127.0.0.1:{PORT}")
     print("Press Ctrl+C to stop.")
     try:
         server.serve_forever()
