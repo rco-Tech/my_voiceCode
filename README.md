@@ -117,7 +117,8 @@ The page stores the visible transcript in `localStorage` (last 120 lines) and re
 
 ## Audio
 
-- Use the in-page **volume slider** (50% = the default 5× boost with compressor). It controls Gemini playback directly and is remembered.- Hardware volume keys control Android streams; the call stream can be low and Termux cannot change it. Use the **Test sound** button and raise the volume while it plays.
+- Use the in-page **volume slider** (50% = the default 5× boost with compressor). It controls Gemini playback directly and is remembered.
+- Hardware volume keys control Android streams; the call stream can be low and Termux cannot change it. Use the **Test sound** button and raise the volume while it plays.
 - In split-screen/reconnects, Chrome may pause mic capture after a tab switch; the page shows **Paused — tap the page or Call to resume** and auto-resumes when visible.
 
 ## Notification controls
