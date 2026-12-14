@@ -309,11 +309,19 @@
   <section class="hero wrap" aria-labelledby="hero-title">
     <div class="hero-copy">
       <p class="eyebrow">OpenCode · Termux · Android</p>
-      <h1 id="hero-title">Talk to your <span>codebase.</span></h1>
+      <h1 id="hero-title">Talk to the session you <span>already have open.</span></h1>
       <p class="lede">
-        Realtime voice for OpenCode on your phone. A local PWA with a split-screen mini bar,
-        Google Maps and app tools, and an <code>ask_opencode</code> tool that talks to your
-        active coding chat.
+        Realtime voice for OpenCode on your phone. The local bridge and your Gemini key stay on
+        the device; the voice stream and recent transcript context go to Google Gemini Live.
+      </p>
+      <div class="code demo-code"><button class="copy" type="button">Copy</button><pre><code>YOU     What project are we in?
+TOOL    OpenCode ← What project are we in?
+GEMINI  We're in ~/projects/my_voiceCode.</code></pre></div>
+      <p class="micro">
+        Permissions: <code>ask_opencode</code> runs under your OpenCode agent’s rules. The
+        assistant is <em>instructed</em> to confirm destructive changes — that is a prompt, not
+        an enforcement boundary. For a hard limit, use the read-only agent below, and try first:
+        <em>“Ask OpenCode to summarize this repo without changing anything.”</em>
       </p>
       <div class="actions">
         <a class="btn primary" href="http://127.0.0.1:8787" target="_blank" rel="noopener">Open local PWA</a>
@@ -333,11 +341,11 @@
             <span class="p-status">Listening</span>
           </div>
           <div class="p-chat">
+            <div class="p-msg"><span class="p-who user">You</span><span>What project are we in?</span></div>
+            <div class="p-msg"><span class="p-who tool">Tool</span><span>OpenCode ← What project are we in?</span></div>
+            <div class="p-msg"><span class="p-who model">Gemini</span><span>We’re in ~/projects/my_voiceCode.</span></div>
             <div class="p-msg"><span class="p-who user">You</span><span>Open Google Maps and drive me to Birmingham New Street station.</span></div>
             <div class="p-msg"><span class="p-who tool">Tool</span><span><span class="p-link">Maps: Birmingham New Street Station</span></span></div>
-            <div class="p-msg"><span class="p-who model">Gemini</span><span>Route sent. If you see a preview, just tap Start.</span></div>
-            <div class="p-msg"><span class="p-who user">You</span><span>Open Amazon and tell me what’s in my basket.</span></div>
-            <div class="p-msg"><span class="p-who model">Gemini</span><span>I’ve opened Amazon. I can’t tap inside it, so check the basket there.</span></div>
           </div>
           <div class="p-dock">
             <div class="p-mini">
@@ -397,8 +405,8 @@
       </article>
       <article class="card">
         <div class="ico">🔒</div>
-        <h3>Local-only security</h3>
-        <p>The bridge binds to <code>127.0.0.1</code>. Gemini keys stay in OpenCode’s credential store; the page only receives ephemeral tokens.</p>
+        <h3>Local bridge, cloud voice</h3>
+        <p>The bridge binds to <code>127.0.0.1</code> and Gemini keys stay in OpenCode’s store; audio and recent transcript context go to Google.</p>
       </article>
     </div>
   </section>
@@ -543,14 +551,15 @@ cd my_voiceCode
 
   <section id="security" class="wrap" aria-labelledby="security-title">
     <div class="section-head">
-      <p class="eyebrow">Security</p>
-      <h2 id="security-title">Local by design</h2>
+      <p class="eyebrow">Security &amp; permissions</p>
+      <h2 id="security-title">Local bridge, cloud voice</h2>
+      <p>Keys and tool routing stay on the phone. The live voice stream and recent transcript context go to Google.</p>
     </div>
     <div class="grid three">
       <div class="card">
         <div class="ico">🏠</div>
         <h3>127.0.0.1 only</h3>
-        <p>The bridge is not exposed to your LAN or the internet. Nothing leaves the phone except the Gemini audio stream.</p>
+        <p>The bridge is not exposed to your LAN or the internet. Microphone audio and the latest ~12,000 characters of transcript are sent to Google Gemini Live.</p>
       </div>
       <div class="card">
         <div class="ico blue">🔑</div>
@@ -559,9 +568,21 @@ cd my_voiceCode
       </div>
       <div class="card">
         <div class="ico amber">🛡️</div>
-        <h3>Your permissions still apply</h3>
-        <p><code>ask_opencode</code> can trigger OpenCode actions. Destructive changes should be confirmed, and OpenCode’s permission prompts still apply.</p>
+        <h3>Permissions are the boundary</h3>
+        <p>Confirmation is a model instruction, not a guarantee. Enforcement comes from OpenCode’s permission rules for the target agent.</p>
       </div>
+    </div>
+    <div class="card" style="margin-top:14px;">
+      <h3 style="margin-top:0;">Hard read-only boundary (optional)</h3>
+      <p>For a first try, ask: <em>“Ask OpenCode to summarize this repo without changing anything.”</em> For enforcement, deny <code>edit</code> and <code>shell</code> on a dedicated agent:</p>
+      <div class="code"><button class="copy" type="button">Copy</button><pre><code>{ "agents": { "voice-readonly": {
+  "mode": "primary",
+  "permissions": [
+    { "action": "edit", "resource": "*", "effect": "deny" },
+    { "action": "shell", "resource": "*", "effect": "deny" }
+  ]
+} } }</code></pre></div>
+      <p>Select that agent for the session the voice bridge targets and reload OpenCode configuration. The built-in Plan agent alone does not explicitly deny shell actions.</p>
     </div>
   </section>
 
