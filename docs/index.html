@@ -329,7 +329,7 @@
       <div class="phone">
         <div class="phone-screen">
           <div class="p-head">
-            <span class="p-title">Gemini <b>Live</b><span class="p-ver">v22</span></span>
+            <span class="p-title">Gemini <b>Live</b><span class="p-ver">v23</span></span>
             <span class="p-status">Listening</span>
           </div>
           <div class="p-chat">
@@ -379,6 +379,11 @@
         <div class="ico amber">🗺️</div>
         <h3>Phone tools</h3>
         <p>Open Maps routes, launch installed apps by name or package, and open web links. Tool calls appear as tappable pills in the transcript.</p>
+      </article>
+      <article class="card">
+        <div class="ico blue">🧠</div>
+        <h3>Remembers reconnects</h3>
+        <p>When focus is lost or the call drops, the visible transcript is replayed into the new Gemini session — it continues instead of starting blank.</p>
       </article>
       <article class="card">
         <div class="ico blue">📱</div>
@@ -575,6 +580,10 @@ cd my_voiceCode
     <details>
       <summary>Why does Chrome open a Custom Tab sheet?</summary>
       <p>Chrome routes external links to a sheet by default. Samsung Internet opens real tabs, which works better in a split-screen pair.</p>
+    </details>
+    <details>
+      <summary>Does it remember the conversation after focus loss or a reconnect?</summary>
+      <p>Yes. The page keeps the visible transcript and sends it to the bridge when it starts or reconnects; the new Gemini session receives it as context, so the assistant can answer questions about what was said. A full page reload starts a fresh transcript.</p>
     </details>
     <details>
       <summary>There’s no sound. What should I check?</summary>

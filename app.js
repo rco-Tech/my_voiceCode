@@ -151,6 +151,26 @@
     liveModel = null
   }
 
+  function buildTranscriptContext() {
+    const lines = Array.from(transcriptEl.querySelectorAll(".line"))
+    const parts = []
+    let total = 0
+    for (let i = lines.length - 1; i >= 0 && parts.length < 40; i--) {
+      const line = lines[i]
+      const text = (line.querySelector(".what")?.innerText || "").trim()
+      if (!text) continue
+      if (parts.length && total + text.length > 12000) break
+      const who = line.classList.contains("user")
+        ? "User"
+        : line.classList.contains("tool")
+          ? "Tool"
+          : "Assistant"
+      parts.unshift(who + ": " + text)
+      total += text.length
+    }
+    return parts.join("\n")
+  }
+
   function addToolLine(text, url) {
     const what = addLine("tool")
     if (url) {
@@ -672,7 +692,13 @@
       dbg("mic granted")
 
       setStatus("Connecting…", "")
-      const response = await fetch("/session", { method: "POST", headers: { "X-Voice": "1" } })
+      const context = buildTranscriptContext()
+      dbg("transcript context " + context.length + " chars")
+      const response = await fetch("/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Voice": "1" },
+        body: JSON.stringify({ context }),
+      })
       const payload = await response.json()
       dbg("session http " + response.status)
       if (!response.ok) throw new Error(payload.error || "Could not create a voice session")

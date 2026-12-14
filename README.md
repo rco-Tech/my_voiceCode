@@ -18,6 +18,7 @@ Realtime **Gemini Live voice** for [OpenCode](https://opencode.ai) on Android/Te
   - `open_app` — launches an installed Android app by name or package.
 - **Notification controls** — Mute / End from the notification shade while a call runs.
 - **Optional TTS plugin** — OpenCode chat replies can be spoken in the terminal, automatically muted during voice calls.
+- **Conversation continuity** — when focus is lost or the call reconnects, the visible transcript is injected into the new Gemini session, so the assistant remembers what was said instead of starting blank.
 - **Local only** — the bridge binds to `127.0.0.1`; the Gemini key never enters the browser or this repository.
 
 ## Architecture
@@ -167,6 +168,8 @@ opencode api post /api/location/reload
 | App doesn’t open | Install `aapt2`; ensure the app is in `APP_MAP` or pass its package name. |
 | No audio | Use the volume slider/Test sound; raise the active Android stream. |
 | Links open in a Chrome sheet | Use Samsung Internet in the split pane, or tap the pill link. |
+| Lost history after focus loss | The page replays the visible transcript on reconnect; a full page reload starts a new transcript. |
+| Replies switch language | The system instruction now requires English; reload the page after updating. |
 | OpenCode 502 in `ask_opencode` | The bridge uses the prompt+wait API; check the OpenCode service with `opencode service status`. |
 
 ## Project layout

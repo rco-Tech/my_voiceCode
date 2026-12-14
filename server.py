@@ -33,7 +33,10 @@ SYSTEM_INSTRUCTION = (
     "for the street and city before calling it. Use open_url to open an http(s) link in "
     "the phone browser. If Maps shows a route preview instead of starting navigation, "
     "tell the user to tap Start. If Maps does not open automatically, tell the user to "
-    "tap the Maps link in the transcript. Keep "
+    "tap the Maps link in the transcript. Always answer in English, even if the "
+    "user's accent is unclear or they speak another language. If the conversation "
+    "was resumed, use the provided transcript; never claim you do not remember the "
+    "conversation. Keep "
     "spoken replies brief and conversational. Before asking OpenCode to make "
     "destructive changes or run risky commands, repeat the request and ask the user "
     "to confirm. If a tool returns a link, tell the user they can tap it in the "
@@ -614,6 +617,19 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/session":
+            payload = SESSION_PAYLOAD
+            context = body.get("context")
+            if isinstance(context, str) and context.strip():
+                payload = json.loads(json.dumps(SESSION_PAYLOAD))
+                payload["session"]["systemInstruction"]["parts"].append(
+                    {
+                        "text": (
+                            "The following is the transcript of the conversation so far "
+                            "(oldest first). Continue it naturally and use it to answer "
+                            "questions about what was said:\n\n" + context.strip()[:12000]
+                        )
+                    }
+                )
             try:
                 proc = run_cmd(
                     [
@@ -622,7 +638,7 @@ class Handler(BaseHTTPRequestHandler):
                         "post",
                         "/api/experimental/voice/session",
                         "--data",
-                        json.dumps(SESSION_PAYLOAD),
+                        json.dumps(payload),
                     ],
                     60,
                 )
