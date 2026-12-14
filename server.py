@@ -169,19 +169,28 @@ def api_get(path):
 
 
 def latest_session():
-    payload = api_get("/api/session?limit=20")
+    # Root sessions only: subagent children share the directory and are
+    # usually the newest, but the user drives the root TUI session.
+    payload = api_get("/api/session?limit=20&parentID=null")
+    if not payload or not isinstance(payload.get("data"), list) or not payload["data"]:
+        payload = api_get("/api/session?limit=20")
     if not payload:
         return None, None
     sessions = payload.get("data")
     if not isinstance(sessions, list):
         return None, None
+    fallback = None
     for session in sessions:
         session_id = session.get("id")
         if not session_id:
             continue
         cwd = (session.get("location") or {}).get("directory")
+        if session.get("parentID"):
+            if fallback is None:
+                fallback = (session_id, cwd)
+            continue
         return session_id, cwd
-    return None, None
+    return fallback or (None, None)
 
 
 def active_session():
@@ -191,6 +200,21 @@ def active_session():
     data = payload.get("data") or {}
     ids = list(data.keys())
     if len(ids) != 1:
+        # A running subagent is active alongside the root session that
+        # spawned it. Prefer the newest root session over the newest
+        # (child) session so /target stays on the TUI session.
+        candidates = []
+        for session_id in ids:
+            info = api_get(f"/api/session/{session_id}")
+            info_data = (info or {}).get("data") or {}
+            if not info_data:
+                continue
+            cwd = (info_data.get("location") or {}).get("directory")
+            updated = (info_data.get("time") or {}).get("updated") or 0
+            candidates.append((bool(info_data.get("parentID")), -updated, session_id, cwd))
+        if candidates:
+            candidates.sort()
+            return candidates[0][2], candidates[0][3]
         return latest_session()
     session_id = ids[0]
     info = api_get(f"/api/session/{session_id}")
@@ -198,6 +222,16 @@ def active_session():
     if info:
         cwd = ((info.get("data") or {}).get("location") or {}).get("directory")
     return session_id, cwd
+
+
+def latest_message_of_type(session_id, message_type):
+    payload = api_get(
+        f"/api/session/{session_id}/message?limit=1&order=desc&type={message_type}"
+    )
+    data = (payload or {}).get("data")
+    if isinstance(data, list) and data and isinstance(data[0], dict):
+        return data[0]
+    return None
 
 
 def api_post(path, payload, timeout=30):
@@ -577,6 +611,11 @@ class Handler(BaseHTTPRequestHandler):
                 model_ref = None
                 if isinstance(model, dict) and model.get("id"):
                     model_ref = f"{model.get('providerID', '')}/{model['id']}".lstrip("/")
+                # Info.agent reflects the last completed turn; a composer
+                # switch is recorded as an agent-switched message. Prefer
+                # the latest switch over the stale info.agent.
+                agent_switch = latest_message_of_type(session_id, "agent-switched")
+                agent = (agent_switch or {}).get("agent") or data.get("agent") or "default"
                 self._send(
                     200,
                     json.dumps(
@@ -584,7 +623,7 @@ class Handler(BaseHTTPRequestHandler):
                             "sessionID": session_id,
                             "title": data.get("title"),
                             "directory": cwd or location.get("directory"),
-                            "agent": data.get("agent") or "default",
+                            "agent": agent,
                             "model": model_ref,
                         }
                     ),
