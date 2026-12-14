@@ -94,6 +94,8 @@
   let setupTimer = null
   let liveUser = null
   let liveModel = null
+  let liveUserRaw = ""
+  let liveModelRaw = ""
   let sentChunks = 0
   let sentBytes = 0
   let audioChunks = 0
@@ -147,15 +149,64 @@
     return what
   }
 
+  const URL_RE = /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<>()]+)/g
+
+  function makeLink(className, url, label) {
+    const link = document.createElement("a")
+    link.className = className
+    link.href = url
+    link.target = "_blank"
+    link.rel = "noopener noreferrer"
+    link.textContent = label
+    return link
+  }
+
+  function renderRichText(el, raw) {
+    el.textContent = ""
+    let last = 0
+    for (const match of raw.matchAll(URL_RE)) {
+      const index = match.index ?? 0
+      if (index > last) el.appendChild(document.createTextNode(raw.slice(last, index)))
+      if (match[1] !== undefined) {
+        const block = document.createElement("span")
+        block.className = "link-block"
+        block.appendChild(makeLink("inline-link", match[2], match[1]))
+        block.appendChild(makeLink("link-url", match[2], match[2]))
+        el.appendChild(block)
+      } else {
+        let url = match[3]
+        let trailing = ""
+        const punctuation = url.match(/[.,;:!?]+$/)
+        if (punctuation) {
+          trailing = punctuation[0]
+          url = url.slice(0, -trailing.length)
+        }
+        el.appendChild(makeLink("inline-link", url, url))
+        if (trailing) el.appendChild(document.createTextNode(trailing))
+      }
+      last = index + match[0].length
+    }
+    if (last < raw.length) el.appendChild(document.createTextNode(raw.slice(last)))
+    el.dataset.raw = raw
+  }
+
   function appendText(role, text) {
     if (!text) return
     const stick = isNearBottom()
     if (role === "user") {
-      if (!liveUser) liveUser = addLine("user")
-      liveUser.textContent += text
+      if (!liveUser) {
+        liveUser = addLine("user")
+        liveUserRaw = ""
+      }
+      liveUserRaw += text
+      renderRichText(liveUser, liveUserRaw)
     } else {
-      if (!liveModel) liveModel = addLine("model")
-      liveModel.textContent += text
+      if (!liveModel) {
+        liveModel = addLine("model")
+        liveModelRaw = ""
+      }
+      liveModelRaw += text
+      renderRichText(liveModel, liveModelRaw)
     }
     stickToBottom(stick)
     scheduleSave()
@@ -164,6 +215,8 @@
   function finishTurn() {
     liveUser = null
     liveModel = null
+    liveUserRaw = ""
+    liveModelRaw = ""
     scheduleSave()
   }
 
@@ -183,9 +236,13 @@
             ? "tool"
             : "model"
         const what = line.querySelector(".what")
-        const link = what?.querySelector("a")
-        const text = (what?.textContent || "").trim()
-        return { role, text, url: link ? link.href : null }
+        const pill = what?.querySelector("a.link-pill")
+        const text =
+          role === "tool"
+            ? (pill ? pill.textContent : (what?.dataset.raw || what?.textContent || "")).trim()
+            : (what?.dataset.raw || what?.textContent || "").trim()
+        const url = role === "tool" && pill ? pill.href : null
+        return { role, text, url }
       })
       .filter((item) => item.text)
       .slice(-120)
@@ -222,7 +279,7 @@
         addToolLine(item.text.trim(), typeof item.url === "string" ? item.url : null)
       } else {
         const what = addLine(item.role === "user" ? "user" : "model")
-        what.textContent = item.text.trim()
+        renderRichText(what, item.text.trim())
       }
     }
     restoring = false
@@ -242,6 +299,8 @@
     showHint()
     liveUser = null
     liveModel = null
+    liveUserRaw = ""
+    liveModelRaw = ""
     clearArmed = false
     clearBtn.textContent = "Clear"
     clearBtn.classList.remove("armed")
@@ -275,14 +334,13 @@
   function addToolLine(text, url) {
     const what = addLine("tool")
     if (url) {
-      const link = document.createElement("a")
-      link.href = url
-      link.target = "_blank"
-      link.rel = "noopener noreferrer"
-      link.textContent = text
-      what.appendChild(link)
+      const block = document.createElement("span")
+      block.className = "link-block"
+      block.appendChild(makeLink("link-pill", url, text))
+      block.appendChild(makeLink("link-url", url, url))
+      what.appendChild(block)
     } else {
-      what.textContent = text
+      renderRichText(what, text)
     }
     scheduleSave()
   }

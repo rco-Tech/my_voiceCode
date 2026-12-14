@@ -98,7 +98,7 @@
   .line.user .who { color: var(--green); }
   .line.model .who { color: var(--blue); }
   .line.tool .who { color: #e0b45a; }
-  .line.tool .what a {
+  .line.tool .what a.link-pill {
     color: #8fc7ff;
     display: inline-block;
     padding: 7px 12px;
@@ -108,7 +108,23 @@
     border-radius: 999px;
     text-decoration: none;
   }
-  .line.tool .what a:active { background: #1e3a5c; }
+  .line.tool .what a.link-pill:active { background: #1e3a5c; }
+  .what a.inline-link {
+    color: #8fc7ff;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .what .link-block { display: block; margin: 4px 0; }
+  .what .link-url {
+    display: block;
+    margin-top: 2px;
+    font-size: 11px;
+    color: var(--muted);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    word-break: break-all;
+  }
+  .what .link-url:active { color: var(--text); }
   .what { white-space: pre-wrap; overflow-wrap: anywhere; }
 
   .dock { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; }
@@ -264,7 +280,7 @@
 <body>
 <main>
   <header>
-    <h1>my <span>voiceCode</span><span class="ver">v26</span></h1>
+    <h1>my <span>voiceCode</span><span class="ver">v27</span></h1>
     <div class="head-actions">
       <div id="status" class="status">Ready</div>
       <button id="clear" class="clear" type="button" aria-label="Clear transcript" title="Clear transcript">Clear</button>
@@ -298,6 +314,6 @@
 
   <pre id="debug" class="debug"></pre>
 </main>
-<script src="/app.js?v=26"></script>
+<script src="/app.js?v=27"></script>
 </body>
 </html>

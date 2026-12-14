@@ -19,6 +19,7 @@ Realtime **Gemini Live voice** for [OpenCode](https://opencode.ai) on Android/Te
 - **Notification controls** — Mute / End from the notification shade while a call runs.
 - **Optional TTS plugin** — OpenCode chat replies can be spoken in the terminal, automatically muted during voice calls.
 - **Conversation continuity** — the visible transcript is stored on the device, restored after a reload/restart, and injected into new Gemini sessions after focus loss or a reconnect. A two-tap **Clear** button resets it.
+- **Tappable links** — URLs in messages are clickable; labeled tool and Markdown links also show the full URL underneath as a second tap target.
 - **Local only** — the bridge binds to `127.0.0.1`; the Gemini key never enters the browser or this repository.
 
 ## Architecture
