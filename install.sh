@@ -14,6 +14,12 @@ install -m 644 "$ROOT/index.html" "$ROOT/app.js" "$ROOT/sw.js" "$ROOT/manifest.w
 install -m 755 "$ROOT/server.py" "$DEST/server.py"
 install -m 644 "$ROOT/icons/"*.png "$ROOT/icons/generate.py" "$DEST/icons/"
 
+# Keep local user memory available to the installed bridge. The file is
+# intentionally untracked because it may contain personal details.
+if [ -f "$ROOT/memory.md" ]; then
+  ln -sfn "$ROOT/memory.md" "$DEST/memory.md"
+fi
+
 install -m 755 \
   "$ROOT/scripts/voice" \
   "$ROOT/scripts/voice-web" \

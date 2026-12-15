@@ -26,6 +26,10 @@ ASK_TIMEOUT = 180
 OPEN_TIMEOUT = 20
 MAX_VIEW_BYTES = 2 * 1024 * 1024
 MAX_VIEW_ENTRIES = 500
+MAX_MEMORY_CHARS = 6000
+MEMORY_FILE = Path(
+    os.environ.get("VOICE_MEMORY_FILE", str(ROOT / "memory.md"))
+).expanduser()
 VIEW_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
@@ -172,6 +176,41 @@ SESSION_PAYLOAD = {
     },
     "transport": {"type": "websocket"},
 }
+
+
+def read_user_memory():
+    try:
+        text = MEMORY_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    return text[:MAX_MEMORY_CHARS]
+
+
+def build_session_payload(context=None):
+    payload = json.loads(json.dumps(SESSION_PAYLOAD))
+    parts = payload["session"]["systemInstruction"]["parts"]
+    if isinstance(context, str) and context.strip():
+        parts.append(
+            {
+                "text": (
+                    "The following is the transcript of the conversation so far "
+                    "(oldest first). Continue it naturally and use it to answer "
+                    "questions about what was said:\n\n" + context.strip()[:12000]
+                )
+            }
+        )
+    memory = read_user_memory()
+    if memory:
+        parts.append(
+            {
+                "text": (
+                    "The following is the user's saved memory file (memory.md). "
+                    "Use it as durable context about the user and their preferences; "
+                    "do not repeat it verbatim unless relevant:\n\n" + memory
+                )
+            }
+        )
+    return payload
 
 
 def run_cmd(command, timeout, cwd=None):
@@ -958,19 +997,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/session":
-            payload = SESSION_PAYLOAD
-            context = body.get("context")
-            if isinstance(context, str) and context.strip():
-                payload = json.loads(json.dumps(SESSION_PAYLOAD))
-                payload["session"]["systemInstruction"]["parts"].append(
-                    {
-                        "text": (
-                            "The following is the transcript of the conversation so far "
-                            "(oldest first). Continue it naturally and use it to answer "
-                            "questions about what was said:\n\n" + context.strip()[:12000]
-                        )
-                    }
-                )
+            payload = build_session_payload(body.get("context"))
             try:
                 proc = run_cmd(
                     [

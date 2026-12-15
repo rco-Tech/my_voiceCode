@@ -35,6 +35,12 @@ Realtime **Gemini Live voice** for [OpenCode](https://opencode.ai) on Android/Te
 - **Tappable links** — URLs in messages are clickable; local file paths get **View file** and **Open in app** links underneath (built-in `/view` route and Android default app for that file type), and labeled tool and Markdown links also show the full URL underneath as a second tap target.
 - **Local bridge, cloud voice** — the bridge binds to `127.0.0.1` and the Gemini key stays in OpenCode's credential store; microphone audio and the latest transcript context are sent to Google Gemini Live.
 
+## User memory
+
+`memory.md` at the project root stores durable local context about the user (name, location, preferences, and other details they share). The voice bridge reads it when creating each new Gemini Live session, and `~/.config/opencode/AGENTS.md` is linked to it so new OpenCode sessions load it as global instructions. The file is intentionally untracked and ignored by Git because it can contain personal details.
+
+If you move the file, update the `VOICE_MEMORY_FILE` setting for the bridge and recreate the `~/.config/opencode/AGENTS.md` symlink.
+
 ## Architecture
 
 ```text

@@ -13,6 +13,9 @@ __pycache__/
 # Local config (may contain secrets)
 opencode.json
 
+# Local user memory (personal data)
+memory.md
+
 # Editors / OS
 .DS_Store
 .idea/
