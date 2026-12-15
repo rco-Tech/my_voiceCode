@@ -6,6 +6,7 @@
   const MODEL = "models/gemini-3.8-live"
   const IN_RATE = 16000
   const OUT_RATE = 24000
+  const TARGET_REFRESH_MS = 30000
 
   const statusEl = document.getElementById("status")
   const transcriptEl = document.getElementById("transcript")
@@ -108,6 +109,7 @@
   let routeWindow = null
   // The session and agent shown in the header. Prompts go only to this target.
   let target = null
+  let targetLookup = null
 
   const HELPER_HTML =
     "<!doctype html><meta charset='utf-8'>" +
@@ -404,6 +406,7 @@
     history.replaceState(null, "", location.pathname + location.search)
     try {
       await bridge("/pair", { token: match[1] })
+      if (targetLookup) await targetLookup // it was refused before pairing
       showError("")
       dbg("paired")
     } catch (error) {
@@ -1278,7 +1281,14 @@
     dbg("test sound " + ctx.state + " " + ctx.sampleRate + "Hz")
   })
 
-  async function refreshTarget() {
+  // Each lookup makes the bridge start OpenCode's command-line tool, so
+  // overlapping requests share one and a hidden app does not ask at all.
+  function refreshTarget() {
+    targetLookup ??= loadTarget().finally(() => { targetLookup = null })
+    return targetLookup
+  }
+
+  async function loadTarget() {
     if (!targetEl) return
     try {
       const res = await fetch("/target")
@@ -1314,7 +1324,9 @@
   restoreTranscript()
   void pairFromUrl().then(refreshTarget)
   window.addEventListener("hashchange", () => void pairFromUrl().then(refreshTarget))
-  setInterval(refreshTarget, 20000)
+  setInterval(() => {
+    if (document.visibilityState === "visible") void refreshTarget()
+  }, TARGET_REFRESH_MS)
   window.addEventListener("pagehide", saveTranscript)
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") saveTranscript()

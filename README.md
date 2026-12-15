@@ -8,7 +8,7 @@ TOOL    OpenCode ← What project are we in?
 GEMINI  We're in ~/projects/my_voiceCode.
 ```
 
-> **Targeting rule:** `ask_opencode` targets the **sole running** OpenCode session; if there is no single running session, it falls back to the **latest** session. The PWA header shows the current target project and agent — check it before you speak. Prompts go only to the session shown there, and are refused if its agent has changed.
+> **Targeting rule:** `ask_opencode` targets the **sole running** OpenCode session; if there is no single running session, it falls back to the **latest** session. The PWA header shows the current target project and agent — check it before you speak. It refreshes every 30 seconds while the app is visible. Prompts go only to the session shown there, and are refused if its agent has changed.
 
 Realtime **Gemini Live voice** for [OpenCode](https://opencode.ai) on Android/Termux. The **bridge runs locally on your phone** (keys stay in OpenCode's credential store), while the **voice stream and recent transcript context go to Google Gemini Live**. You get a local PWA, a split-screen mini bar, and tools that can drive Google Maps, apps, and your active OpenCode chat.
 

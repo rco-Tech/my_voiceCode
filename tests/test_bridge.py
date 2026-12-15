@@ -32,6 +32,10 @@ class BridgeTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name)
         self.commands = []
+        self.sessions = [{"id": "ses_1", "location": {"directory": "/p"}}]
+        self.active = ["ses_1"]
+        self.switches = []
+        bridge.last_target_id = None
         self.agent = "voice-readonly"
         self.context = [PROMPT, assistant("done")]
         self.history = []
@@ -57,17 +61,21 @@ class BridgeTest(unittest.TestCase):
         if command[:2] == ["opencode", "api"]:
             path = command[3]
             if path == "/api/session/active":
-                data = {"ses_1": {}}
+                data = {session_id: {} for session_id in self.active}
+            elif path.startswith("/api/session?"):
+                data = [{"agent": self.agent, **row} for row in self.sessions]
             elif path.endswith("/prompt"):
                 data = {"id": "msg_new"}
             elif path.endswith("/context"):
                 data = self.context
             elif "type=agent-switched" in path:
-                data = []
+                data = self.switches
             elif "/message?" in path:
                 data = list(reversed(self.history))
             elif path == "/api/session/ses_1":
                 data = {"id": "ses_1", "agent": self.agent, "location": {"directory": "/p"}}
+            elif path == "/api/session/ses_child":
+                data = {"id": "ses_child", "parentID": "ses_1", "agent": "explore"}
         return subprocess.CompletedProcess(command, 0, json.dumps({"data": data}), "")
 
     def request(self, method, path, body=None, paired=True, **headers):
@@ -163,6 +171,50 @@ class BridgeTest(unittest.TestCase):
         for session in ("ses_gone", None, "../x"):
             self.assertEqual(self.ask(sessionID=session)[0], 409)
         self.assertEqual(self.prompts(), [])
+
+    def target(self):
+        self.commands.clear()
+        return json.loads(self.request("GET", "/target")[1])
+
+    def test_target_needs_only_three_lookups(self):
+        for _ in range(2):  # first time, then with the session remembered
+            target = self.target()
+            self.assertEqual((target["sessionID"], target["agent"]), ("ses_1", "voice-readonly"))
+            self.assertEqual(len(self.commands), 3)
+
+    def test_target_lookups_run_together(self):
+        self.target()
+        together = threading.Barrier(3, timeout=5)  # breaks unless all 3 overlap
+        fake = self.fake_command
+
+        def waiting(*args, **kwargs):
+            together.wait()
+            return fake(*args, **kwargs)
+
+        with mock.patch.object(bridge, "run_cmd", waiting):
+            self.assertEqual(self.target()["sessionID"], "ses_1")
+
+    def test_target_choice(self):
+        root = {"id": "ses_1", "time": {"updated": 5}}
+        newer = {"id": "ses_2", "time": {"updated": 9}}
+        for active, sessions, expected in (
+            (["ses_1"], [newer, root], "ses_1"),  # running beats latest
+            ([], [newer, root], "ses_2"),  # nothing running: latest
+            (["ses_1", "ses_child"], [newer, root], "ses_1"),  # root beats subagent
+            (["ses_1", "ses_2"], [newer, root], "ses_2"),  # newest running root
+            ([], [], None),
+        ):
+            with self.subTest(active=active):
+                self.active, self.sessions = active, sessions
+                self.assertEqual(self.target()["sessionID"], expected)
+
+    def test_a_changed_target_never_shows_the_previous_agent(self):
+        self.switches = [{"id": "m", "type": "agent-switched", "agent": "build"}]
+        self.assertEqual(self.target()["agent"], "build")
+        self.active, self.sessions, self.switches = ["ses_2"], [{"id": "ses_2"}], []
+        target = self.target()
+        self.assertEqual((target["sessionID"], target["agent"]), ("ses_2", "voice-readonly"))
+        self.assertIn("ses_2", self.commands[-1][3])
 
     # Replies
 
