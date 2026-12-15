@@ -52,7 +52,14 @@ class Element extends Emitter {
 function boot({ hash = "", micDelay = 0, answerMs } = {}) {
   const elements = {}
   const el = (id) => (elements[id] ??= new Element(id))
+  Object.assign(el("viewer"), {
+    open: false,
+    showModal() { this.open = true },
+    close() { this.open = false; this.fire("close") },
+  })
   const env = {
+    frames: () => el("viewer").children.map((frame) => frame.src),
+    back: () => window.history.back(),
     el, micDelay, micError: null, streams: [], sockets: [], opens: [], requests: [], closeDelay: 5,
     popup: null, stored: {}, intervals: {},
     target: { sessionID: "ses_1", agent: "voice-readonly", directory: "/p/demo" },
@@ -93,7 +100,7 @@ function boot({ hash = "", micDelay = 0, answerMs } = {}) {
     getElementById: el, createElement: (tag) => new Element(tag),
     createTextNode: (text) => ({ textContent: text }),
   })
-  const location = { hash, search: "", pathname: "/" }
+  const location = { hash, search: "", pathname: "/", port: "8787" }
   const replies = {
     "/target": async () => { await sleep(1); return env.target }, "/state": () => env.state ?? {}, "/call": () => ({}), "/pair": () => ({}),
     "/session": () => ({ data: { transport: { type: "websocket", url: "wss://x.invalid/", token: "t" } } }),
@@ -108,7 +115,12 @@ function boot({ hash = "", micDelay = 0, answerMs } = {}) {
     "/open-url": () => ({}),
   }
   const window = Object.assign(new Emitter(), {
-    history: { replaceState: (_a, _b, url) => { location.hash = ""; env.address = url } },
+    history: {
+      state: null,
+      replaceState: (_a, _b, url) => { location.hash = ""; env.address = url },
+      pushState(state) { this.state = state },
+      back() { env.backs = (env.backs ?? 0) + 1; this.state = null; window.fire("popstate") },
+    },
     open: (...args) => { env.opens.push(args); return env.popup }, focus() {},
   })
   vm.runInNewContext(answerMs ? source.replace(/ASK_ANSWER_MS = \d+/, "ASK_ANSWER_MS = " + answerMs) : source, {
@@ -372,6 +384,71 @@ test("replayed transcript holds the spoken text, not button labels", async () =>
   assert.deepEqual(app.requests.filter((r) => r.path === "/session").at(-1).body, { history: true })
   const { turns, turnComplete } = app.socket().sent[1].clientContent
   assert.deepEqual([turns, turnComplete], [[{ role: "model", parts: [{ text: "See ~/a/b.md now" }] }], true])
+})
+
+test("files open inside the app, not in an unpaired window", async () => {
+  const app = boot()
+  await app.call()
+  app.socket().receive({ serverContent: { outputTranscription: { text: "See ~/a/b.md now" } } })
+  const [view] = app.el("transcript").querySelectorAll(".file-link")
+  assert.deepEqual([view.textContent, view.target], ["View file", undefined])
+  app.opens.length = 0
+  view.click()
+  assert.deepEqual([app.el("viewer").open, app.frames(), app.opens.length], [true, ["/view?path=~%2Fa%2Fb.md"], 0])
+  assert.equal(app.openMics(), 1)
+  app.el("viewer-close").click()
+  assert.deepEqual([app.el("viewer").open, app.frames(), app.backs], [false, [], 1])
+  view.click()
+  app.back() // the phone's Back
+  assert.deepEqual([app.el("viewer").open, app.frames(), app.backs, app.openMics()], [false, [], 2, 1])
+})
+
+test("links inside the file viewer do not add to the history", async () => {
+  const app = boot()
+  await app.call()
+  app.tool("open_url", { url: "http://127.0.0.1:8787/view?path=x" })
+  await sleep(10)
+  const [frame] = app.el("viewer").children
+  const went = []
+  let click
+  frame.contentWindow = { location: { replace: (url) => went.push(url) } }
+  frame.contentDocument = { addEventListener: (_name, fn) => { click = fn } }
+  frame.fire("load")
+  click({ target: { closest: () => ({ href: "/view?path=y" }) }, preventDefault() {} })
+  click({ target: { closest: () => null } })
+  assert.deepEqual(went, ["/view?path=y"])
+})
+
+test("links to the app's own file viewer open inside the app too", async () => {
+  const app = boot()
+  await app.call()
+  const own = "http://127.0.0.1:8787/view?path=%2Fhome%2Fa%20b"
+  const others = ["https://example.com/view?path=x", "http://127.0.0.1:3000/view?path=x", "http://127.0.0.1:8787/other"]
+  app.socket().receive({ serverContent: { outputTranscription: { text: `[View folder](${own}) ${others.join(" ")} end` } } })
+  const links = app.el("transcript").querySelectorAll(".inline-link")
+  assert.equal(links.length, 4)
+  let stopped = 0
+  for (const link of links.slice(1)) link.fire("click", { preventDefault: () => { stopped++ } })
+  assert.deepEqual([stopped, app.el("viewer").open], [0, false])
+  links[0].fire("click", { preventDefault: () => { stopped++ } })
+  assert.deepEqual([stopped, app.el("viewer").open, app.frames()], [1, true, ["/view?path=%2Fhome%2Fa%20b"]])
+
+  app.el("viewer-close").click()
+  app.opens.length = 0
+  app.tool("open_url", { url: own })
+  await sleep(10)
+  assert.deepEqual([app.el("viewer").open, app.opens.length], [true, 0])
+})
+
+test("a permission request closes the file viewer that would cover it", async () => {
+  const app = boot()
+  app.ask = () => new Promise(() => {})
+  app.approval = sleep(20).then(() => ({ permissions: [{ id: "per_1", action: "shell", resources: ["x"], message: null }] }))
+  await app.call()
+  app.el("viewer").showModal()
+  app.tool("ask_opencode", { request: "x" })
+  await sleep(40)
+  assert.deepEqual([app.el("viewer").open, app.el("approvals").children.length], [false, 1])
 })
 
 test("pairing link is exchanged and removed from the address", async () => {

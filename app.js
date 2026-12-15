@@ -30,6 +30,8 @@
   const beepBtn = document.getElementById("beep")
   const clearBtn = document.getElementById("clear")
   const approvalsEl = document.getElementById("approvals")
+  const viewerEl = document.getElementById("viewer")
+  let viewerFrame = null
   const approvals = new Map() // cards on screen, by permission request id
   const targetEl = document.getElementById("target")
   const volEl = document.getElementById("vol")
@@ -182,11 +184,59 @@
     link.target = "_blank"
     link.rel = "noopener noreferrer"
     link.textContent = label
+    const filePath = viewerPath(url)
+    if (filePath) {
+      link.addEventListener("click", (event) => {
+        event.preventDefault()
+        openViewer(filePath)
+      })
+    }
     return link
   }
 
-  function fileViewUrl(filePath) {
-    return "/view?path=" + encodeURIComponent(filePath)
+  // Files open inside the app. A separate window is not reliably paired:
+  // Samsung Internet opens it as if another app had asked for the page, and
+  // the pairing cookie is deliberately not sent then.
+  // The file a link to this app's own viewer points at. Gemini makes such links.
+  function viewerPath(url) {
+    try {
+      const { hostname, port, pathname, searchParams } = new URL(url)
+      const local = hostname === "127.0.0.1" || hostname === "localhost"
+      return local && port === location.port && pathname === "/view" ? searchParams.get("path") : null
+    } catch {
+      return null
+    }
+  }
+
+  function openViewer(filePath) {
+    // A new frame each time, and replaced pages inside it, add nothing to the
+    // history. The one entry added here makes Back close the viewer.
+    viewerFrame?.remove()
+    const frame = document.createElement("iframe")
+    viewerFrame = frame
+    frame.title = "File"
+    frame.src = "/view?path=" + encodeURIComponent(filePath)
+    frame.addEventListener("load", () => {
+      frame.contentDocument?.addEventListener("click", (event) => {
+        const link = event.target.closest("a[href]")
+        if (!link) return
+        event.preventDefault()
+        frame.contentWindow.location.replace(link.href)
+      })
+    })
+    viewerEl.appendChild(frame)
+    if (viewerEl.open) return
+    viewerEl.showModal()
+    window.history.pushState({ viewer: true }, "")
+  }
+
+  function makeFileViewButton(filePath) {
+    const button = document.createElement("button")
+    button.type = "button"
+    button.className = "inline-link file-link"
+    button.textContent = "View file"
+    button.addEventListener("click", () => openViewer(filePath))
+    return button
   }
 
   function makeFileOpenButton(filePath) {
@@ -250,7 +300,7 @@
         el.appendChild(document.createTextNode(filePath + trailing))
         const block = document.createElement("span")
         block.className = "link-block file-actions"
-        block.appendChild(makeLink("inline-link file-link", fileViewUrl(filePath), "View file"))
+        block.appendChild(makeFileViewButton(filePath))
         block.appendChild(makeFileOpenButton(filePath))
         el.appendChild(block)
       }
@@ -508,6 +558,11 @@
         if (!/^https?:\/\//i.test(url)) return { id, name, response: { error: "Only http(s) URLs are allowed" } }
         addToolLine("Open: " + url, url)
         dbg("open_url: " + url.slice(0, 140))
+        const viewed = viewerPath(url)
+        if (viewed) {
+          openViewer(viewed)
+          return { id, name, response: { result: "Opened " + viewed + " in the app." } }
+        }
         let opened = false
         let detail = ""
         try {
@@ -734,6 +789,7 @@
       approvalsEl.appendChild(el)
       approvals.set(item.id, { job: job.job, el })
     }
+    if (isNew && viewerEl.open) viewerEl.close() // it would cover the request
     return isNew
   }
 
@@ -1349,6 +1405,16 @@
     applyMute()
     if (ready) setIdleStatus()
   }
+
+  document.getElementById("viewer-close").addEventListener("click", () => viewerEl.close())
+  viewerEl.addEventListener("close", () => {
+    viewerFrame?.remove()
+    viewerFrame = null
+    if (window.history.state?.viewer) window.history.back()
+  })
+  window.addEventListener("popstate", () => {
+    if (viewerEl.open && !window.history.state?.viewer) viewerEl.close()
+  })
 
   callBtn.addEventListener("click", () => {
     // While paused or reconnecting, Call resumes the same call.

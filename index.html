@@ -172,6 +172,21 @@
   }
   .approval-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 
+  .viewer {
+    width: 100%;
+    height: 100%;
+    max-width: 980px;
+    max-height: 100%;
+    padding: 0;
+    border: 0;
+    background: var(--bg);
+    color: var(--text);
+  }
+  .viewer[open] { display: flex; flex-direction: column; }
+  .viewer-bar { flex: 0 0 auto; display: flex; justify-content: flex-end; padding: max(8px, env(safe-area-inset-top)) 12px 8px; border-bottom: 1px solid var(--line); }
+  .viewer-bar .mb { padding: 9px 20px; }
+  .viewer iframe { flex: 1 1 auto; width: 100%; border: 0; }
+
   .dock { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; }
   .minibar {
     display: grid;
@@ -362,7 +377,10 @@
 
   <pre id="debug" class="debug"></pre>
 </main>
+<dialog id="viewer" class="viewer" aria-label="File viewer">
+  <div class="viewer-bar"><button id="viewer-close" class="mb secondary" type="button">Close</button></div>
+</dialog>
 <!-- The one place the version is set. The header and service worker read it from here. -->
-<script src="/app.js?v=35"></script>
+<script src="/app.js?v=38"></script>
 </body>
 </html>

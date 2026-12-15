@@ -67,7 +67,7 @@ MEMORY_FILE = Path(
 ).expanduser()
 VIEW_HEADERS = {
     "X-Content-Type-Options": "nosniff",
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'",
 }
 
 SYSTEM_INSTRUCTION = (
@@ -1001,6 +1001,15 @@ def open_in_app_button(path):
     return f'<a class="action" href="{html.escape(href, quote=True)}">Open in default app</a>'
 
 
+def parent_link(path):
+    """Link to the containing folder, unless that would leave the home folder."""
+    if path == Path.home().resolve():
+        return ""
+    href = "/view?path=" + quote(str(path.parent), safe="")
+    name = html.escape(path.parent.name or str(path.parent))
+    return f'<p class="up"><a href="{html.escape(href, quote=True)}">↑ {name}/</a></p>'
+
+
 def view_page(title, path_text, meta, body, actions=""):
     safe_title = html.escape(title)
     safe_path = html.escape(path_text)
@@ -1022,6 +1031,7 @@ def view_page(title, path_text, meta, body, actions=""):
         "main{max-width:980px;margin:0 auto;"
         "padding:max(14px,env(safe-area-inset-top)) 14px max(24px,env(safe-area-inset-bottom))}"
         "header{margin-bottom:12px}"
+        ".up{margin:0 0 10px;font-size:13px}"
         ".head-row{display:flex;align-items:flex-start;justify-content:space-between;"
         "gap:12px;flex-wrap:wrap}"
         "h1{margin:0 0 4px;font-size:18px;overflow-wrap:anywhere}"
@@ -1336,6 +1346,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(404, page, "text/html; charset=utf-8", headers=VIEW_HEADERS)
             else:
                 code, page = render_view(resolved)
+                page = page.replace("<main>\n", "<main>\n" + parent_link(resolved), 1)
                 self._send(code, page, "text/html; charset=utf-8", headers=VIEW_HEADERS)
         elif path == "/open-file":
             query = parse_qs(urlparse(self.path).query)

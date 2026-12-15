@@ -175,6 +175,10 @@ class BridgeTest(unittest.TestCase):
         status, text, _ = self.request("GET", f"/view?path={(self.home / 'a.txt').as_posix()}")
         self.assertEqual(status, 200)
         self.assertIn("hello &lt;b&gt;", text)
+        self.assertIn(f"↑ {self.home.name}/", text)
+        folder = self.request("GET", f"/view?path={self.home.as_posix()}")[1]
+        self.assertIn("a.txt", folder)
+        self.assertNotIn("↑", folder)  # nothing above the home folder
         self.assertEqual(self.request("GET", f"/view?path={REPO.as_posix()}/README.md")[0], 400)
 
     # Target
