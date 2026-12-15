@@ -13,7 +13,7 @@ GEMINI  We're in ~/projects/my_voiceCode.
 Realtime **Gemini Live voice** for [OpenCode](https://opencode.ai) on Android/Termux. The **bridge runs locally on your phone** (keys stay in OpenCode's credential store), while the **voice stream and recent transcript context go to Google Gemini Live**. You get a local PWA, a split-screen mini bar, and tools that can drive Google Maps, apps, and your active OpenCode chat.
 
 <p align="center">
-  <img src="icons/icon-192.png" width="120" alt="my voiceCode icon" />
+  <img src="shared/web/icons/icon-192.png" width="120" alt="my voiceCode icon" />
 </p>
 
 > **Permissions first:** `ask_opencode` can make OpenCode edit files or run tools according to your OpenCode permissions. The voice assistant is *instructed* to confirm destructive changes — that is a prompt, **not a guaranteed approval gate**. Enforcement comes from OpenCode's permission rules. For a hard boundary, use a read-only agent (see [Permissions](#permissions) below) and start with a read-only prompt, e.g. *"Ask OpenCode to summarize this repo without changing anything."*
@@ -172,7 +172,7 @@ While a call is active the bridge posts an ongoing notification:
 
 ## Optional TTS in OpenCode chat
 
-`./install.sh --tts` copies `opencode/plugins/tts.ts` to `~/.config/opencode/plugins/tts.ts`. It speaks final assistant replies in the terminal via `termux-tts-speak`:
+`./install.sh --tts` copies `platforms/android/opencode/plugins/tts.ts` to `~/.config/opencode/plugins/tts.ts`. It speaks final assistant replies in the terminal via `termux-tts-speak`:
 
 ```bash
 tts-on    # spoken replies ON
@@ -191,7 +191,7 @@ opencode api post /api/location/reload
 
 - **Chat model**: `ask_opencode` and the `voice` helper use the model of the OpenCode session they talk to, so change it there. `model` in `~/.config/opencode/opencode.json` sets the default for new sessions. `VOICE_MODEL` overrides it for the `voice` helper only.
 - **Port**: run `VOICE_PORT=8790 voice-web` to change it (default `8787`). The choice is remembered, including after a reboot.
-- **App names**: extend `APP_MAP` in `server.py` with `"name": "package"` entries.
+- **App names**: extend `APP_MAP` in `shared/bridge/server.py` with `"name": "package"` entries.
 - **Maps destination**: give a full street address or a specific place name; “Hilton, London” is ambiguous and may show a search card.
 
 ## Auto-start
@@ -273,24 +273,20 @@ Tested with **OpenCode v2.2.7** using V2 permission syntax (`agents.<name>.permi
 
 ```text
 my_voiceCode/
-├── index.html               # PWA UI
-├── app.js                   # Gemini Live client + tools
-├── mic-worklet.js           # microphone capture
-├── sw.js                    # service worker
-├── manifest.webmanifest     # PWA manifest
-├── server.py                # local bridge (127.0.0.1:8787)
-├── icons/                   # app icons + generator
-├── scripts/
-│   ├── voice                # Termux STT → OpenCode
-│   ├── voice-web            # start bridge + open PWA
-│   ├── voice-web-stop       # stop bridge
-│   ├── tts-on / tts-off     # toggle TTS plugin
-│   └── termux-boot-voice-web.sh
-├── opencode/
-│   ├── opencode.json.example
-│   └── plugins/tts.ts
-├── tests/                   # bridge and app tests
-├── install.sh
+├── shared/                      # code every platform uses
+│   ├── web/                     # the PWA: index.html, app.js, mic-worklet.js,
+│   │                            #   sw.js, manifest.webmanifest, icons/
+│   ├── bridge/server.py         # local bridge (127.0.0.1:8787)
+│   └── opencode/opencode.json.example
+├── platforms/                   # what differs per operating system
+│   ├── android/                 # Termux install.sh, scripts/, OpenCode TTS plugin
+│   ├── windows/                 # planned
+│   ├── linux/                   # planned
+│   └── macos/                   # planned
+├── docs/                        # GitHub Pages landing page (must stay at the root)
+├── tests/                       # bridge and app tests
+├── install.sh                   # Android entry point (runs platforms/android/install.sh)
+├── WINDOWS-DESKTOP-PLAN.md      # plan for the desktop versions
 ├── LICENSE
 └── README.md
 ```
@@ -312,15 +308,15 @@ my_voiceCode/
 
 ```bash
 # syntax checks (GitHub runs these and the tests for every pull request)
-python -m py_compile server.py
-node --check app.js
+python -m py_compile shared/bridge/server.py
+node --check shared/web/app.js
 
 # tests (no OpenCode, Gemini or Android needed)
 python -m unittest discover -s tests
 node tests/app.test.mjs
 
 # run from the repo on an alternate port
-VOICE_PORT=8788 python server.py
+VOICE_PORT=8788 python shared/bridge/server.py
 ```
 
 The PWA is served at `http://127.0.0.1:8788`. Started from a terminal, the server prints a link that pairs your browser.

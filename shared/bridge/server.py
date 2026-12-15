@@ -24,7 +24,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 
-ROOT = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parent
+# When installed, the web page sits next to this file in one folder. In the
+# repository this file is in shared/bridge/ and the page in shared/web/.
+# State files (token, memory, launcher cache) stay in ROOT either way.
+INSTALLED = (HERE / "index.html").exists()
+ROOT = HERE if INSTALLED else HERE.parent.parent
+WEB = HERE if INSTALLED else ROOT / "shared" / "web"
 PORT = int(os.environ.get("VOICE_PORT", "8787"))
 
 OPENCODE = "opencode"
@@ -1374,12 +1380,12 @@ class Handler(BaseHTTPRequestHandler):
             headers = self._cookie_headers() if self._paired() else None
             self._send(
                 200,
-                (ROOT / "index.html").read_bytes(),
+                (WEB / "index.html").read_bytes(),
                 "text/html; charset=utf-8",
                 headers=headers,
             )
         elif path in ("/app.js", "/mic-worklet.js"):
-            self._send(200, (ROOT / path[1:]).read_bytes(), "text/javascript; charset=utf-8")
+            self._send(200, (WEB / path[1:]).read_bytes(), "text/javascript; charset=utf-8")
         elif path == "/health":
             self._send(200, '{"ok":true}')
         elif path == "/view":
@@ -1434,28 +1440,28 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/manifest.webmanifest":
             self._send(
                 200,
-                (ROOT / "manifest.webmanifest").read_bytes(),
+                (WEB / "manifest.webmanifest").read_bytes(),
                 "application/manifest+json; charset=utf-8",
                 "no-cache",
             )
         elif path == "/sw.js":
             self._send(
                 200,
-                (ROOT / "sw.js").read_bytes(),
+                (WEB / "sw.js").read_bytes(),
                 "application/javascript; charset=utf-8",
                 "no-cache",
             )
         elif path.startswith("/icons/"):
             name = Path(path).name
-            candidate = ROOT / "icons" / name
+            candidate = WEB / "icons" / name
             if name.endswith(".png") and candidate.is_file():
                 self._send(200, candidate.read_bytes(), "image/png", "public, max-age=86400")
             else:
                 self._send(404, "not found", "text/plain; charset=utf-8")
         elif path in ("/favicon.ico", "/favicon.png"):
-            self._send(200, (ROOT / "icons" / "icon-192.png").read_bytes(), "image/png", "public, max-age=86400")
+            self._send(200, (WEB / "icons" / "icon-192.png").read_bytes(), "image/png", "public, max-age=86400")
         elif path in ("/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"):
-            self._send(200, (ROOT / "icons" / "icon-180.png").read_bytes(), "image/png", "public, max-age=86400")
+            self._send(200, (WEB / "icons" / "icon-180.png").read_bytes(), "image/png", "public, max-age=86400")
         else:
             self._send(404, "not found", "text/plain; charset=utf-8")
 

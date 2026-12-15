@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
-spec = importlib.util.spec_from_file_location("bridge_server", REPO / "server.py")
+spec = importlib.util.spec_from_file_location("bridge_server", REPO / "shared" / "bridge" / "server.py")
 bridge = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bridge)
 REAL_RUN_CMD = bridge.run_cmd
