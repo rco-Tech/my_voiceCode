@@ -5,8 +5,8 @@ import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import vm from "node:vm"
 
-const source = readFileSync(new URL("../app.js", import.meta.url), "utf8")
-const worker = readFileSync(new URL("../sw.js", import.meta.url), "utf8")
+const source = readFileSync(new URL("../shared/web/app.js", import.meta.url), "utf8")
+const worker = readFileSync(new URL("../shared/web/sw.js", import.meta.url), "utf8")
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 class Emitter {
@@ -500,7 +500,7 @@ test("service worker handles only the app shell", () => {
 
 test("the version comes from one place", () => {
   assert.equal(boot().el("version").textContent, "v99")
-  const page = readFileSync(new URL("../index.html", import.meta.url), "utf8")
+  const page = readFileSync(new URL("../shared/web/index.html", import.meta.url), "utf8")
   assert.equal(page.match(/v=?\d{2,}/g).length, 1)
 })
 
@@ -519,7 +519,7 @@ test("microphone chunks are sent as they are, and not while muted", async () => 
 test("the microphone worklet converts and clips samples in 40 ms chunks", () => {
   let Processor
   const sent = []
-  vm.runInNewContext(readFileSync(new URL("../mic-worklet.js", import.meta.url), "utf8"), {
+  vm.runInNewContext(readFileSync(new URL("../shared/web/mic-worklet.js", import.meta.url), "utf8"), {
     AudioWorkletProcessor: class { port = { postMessage: (data) => sent.push(new Int16Array(data.slice(0))) } },
     registerProcessor: (_name, type) => { Processor = type }, Int16Array,
   })
