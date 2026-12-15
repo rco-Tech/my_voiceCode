@@ -8,7 +8,7 @@ TOOL    OpenCode ← What project are we in?
 GEMINI  We're in ~/projects/my_voiceCode.
 ```
 
-> **Targeting rule:** `ask_opencode` targets the **sole running** OpenCode session; if there is no single running session, it falls back to the **latest** session. The PWA header shows the current target project and agent — check it before you speak.
+> **Targeting rule:** `ask_opencode` targets the **sole running** OpenCode session; if there is no single running session, it falls back to the **latest** session. The PWA header shows the current target project and agent — check it before you speak. Prompts go only to the session shown there, and are refused if its agent has changed.
 
 Realtime **Gemini Live voice** for [OpenCode](https://opencode.ai) on Android/Termux. The **bridge runs locally on your phone** (keys stay in OpenCode's credential store), while the **voice stream and recent transcript context go to Google Gemini Live**. You get a local PWA, a split-screen mini bar, and tools that can drive Google Maps, apps, and your active OpenCode chat.
 
@@ -120,7 +120,7 @@ Then:
    ```bash
    voice-web
    ```
-   It starts the server detached and opens `http://127.0.0.1:8787`.
+   It starts the server detached, opens `http://127.0.0.1:8787` and pairs that browser with the bridge. If you use the app in a different browser from your default one, run `voice-web --pair` and open the printed link there once.
 4. Tap **Call**, allow the microphone, and talk.
 5. **Install the PWA (my voiceCode)**: Chrome menu → *Install app* / *Add to Home screen*; Samsung Internet → *Add page to* → *Home screen*.
 6. **Split screen** (Samsung): open my voiceCode, open Recents, tap the app icon → *Open in split screen view*, choose Maps/Samsung Internet. Save it as an **App pair** for one-tap launching.
@@ -163,7 +163,7 @@ The page stores the visible transcript in `localStorage` (last 120 lines) and re
 
 While a call is active the bridge posts an ongoing notification:
 
-- **Mute** / **End call** buttons.
+- **Mute** / **End call** buttons. Mute stays on if the call reconnects.
 - The page polls `/state` and applies the action; ending from the notification also stops auto-reconnect.
 
 ## Optional TTS in OpenCode chat
@@ -198,6 +198,8 @@ opencode api post /api/location/reload
 ## Security & privacy
 
 - The bridge binds to **127.0.0.1**; it is not reachable from other devices.
+- **Pairing:** other apps on the phone can also reach `127.0.0.1`, so the bridge only answers paired browsers. `voice-web` pairs the browser it opens using a random token in `~/.local/share/opencode-voice/bridge-token`, which the browser keeps as an `HttpOnly`, `SameSite=Strict` cookie. Keep the token and pairing link private. To unpair every browser, delete `bridge-token` and run `voice-web` again. Requests from other websites or hostnames are refused.
+- **User memory:** if `memory.md` exists, up to 6,000 characters of it are sent to Gemini with each new session.
 - The local `/view` route renders files and folder listings only inside the Termux home folder (paths are resolved and checked, previews are capped at 2 MB, and HTML is escaped). Its **Open in default app** button and `POST /open-file` hand validated files to `termux-open` with the appropriate MIME type.
 - **Cloud voice:** microphone audio is sent to Google Gemini Live. On every new session/reconnect, the latest ~12,000 characters of the visible transcript are also sent to Gemini as system context. Clear in the header starts a new transcript.
 - Gemini keys stay in OpenCode's credential store; the bridge requests **single-use ephemeral tokens** for each call. No API keys, tokens, logs, PIDs, or caches are committed (`.gitignore`).
@@ -245,6 +247,8 @@ Tested with **OpenCode v2.2.7** using V2 permission syntax (`agents.<name>.permi
 | Symptom | Fix |
 | --- | --- |
 | PWA can’t reach the server | Run `voice-web` in Termux; check `~/.local/share/opencode-voice/server.log`. |
+| “Not paired” | Run `voice-web`, or `voice-web --pair` and open the link in the browser you use for the app. |
+| “The session's agent changed” | Nothing was sent. Check the header, then ask again. |
 | “Gemini did not finish setup” | Check network; retry Call. The ephemeral token expires 60 s after creation. |
 | “Microphone paused” | Tap the page or Call; Chrome pauses mic after tab switches. |
 | Maps opens a place card / no route | Use a full address; tap the route link; press Start if a preview appears. |
@@ -274,6 +278,7 @@ my_voiceCode/
 ├── opencode/
 │   ├── opencode.json.example
 │   └── plugins/tts.ts
+├── tests/                   # bridge and app tests
 ├── install.sh
 ├── LICENSE
 └── README.md
@@ -299,11 +304,15 @@ my_voiceCode/
 python -m py_compile server.py
 node --check app.js
 
+# tests (no OpenCode, Gemini or Android needed)
+python -m unittest discover -s tests
+node --test tests/app.test.mjs
+
 # run from the repo on an alternate port
 VOICE_PORT=8788 python server.py
 ```
 
-The PWA is served at `http://127.0.0.1:8788`.
+The PWA is served at `http://127.0.0.1:8788`. Started from a terminal, the server prints a link that pairs your browser.
 
 ## License
 

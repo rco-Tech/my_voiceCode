@@ -44,6 +44,11 @@ else
   echo "Keeping existing $CONFIG."
 fi
 
+# An already running bridge keeps serving the old code, so stop it.
+if [ -f "$DEST/server.pid" ]; then
+  "$BIN/voice-web-stop" || true
+fi
+
 missing=()
 for cmd in python curl opencode termux-speech-to-text termux-open-url termux-notification aapt2; do
   command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
@@ -63,7 +68,7 @@ echo "  boot:     $HOME/.termux/boot/voice-web.sh"
 echo
 echo "Next:"
 echo "  1. Connect Google in OpenCode: /connect -> Google -> Gemini API key"
-echo "  2. Run: voice-web"
+echo "  2. Run: voice-web (starts the bridge and pairs your browser)"
 echo "  3. Install the PWA from the browser menu"
 echo
 echo "Open Termux:Boot once if you want auto-start after reboot."

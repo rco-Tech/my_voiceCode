@@ -1,7 +1,7 @@
-const CACHE = "gemini-live-v31"
+const CACHE = "my-voicecode-v32"
 const SHELL = [
   "/",
-  "/app.js?v=31",
+  "/app.js?v=32",
   "/manifest.webmanifest",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
@@ -29,28 +29,19 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return
   const url = new URL(event.request.url)
   if (url.origin !== self.location.origin) return
-  if (
-    url.pathname === "/session" ||
-    url.pathname === "/ask" ||
-    url.pathname === "/open-url" ||
-    url.pathname === "/open-app" ||
-    url.pathname === "/open-maps" ||
-    url.pathname === "/call" ||
-    url.pathname === "/state" ||
-    url.pathname === "/health" ||
-    url.pathname === "/view" ||
-    url.pathname === "/open-file"
-  ) {
-    return
-  }
+  // Only the app shell is cached. Everything else (target, files, tool calls)
+  // must come from the running bridge, never from an old copy.
+  if (!SHELL.includes(url.pathname + url.search) && !url.pathname.startsWith("/icons/")) return
 
   event.respondWith(
     fetch(event.request)
       .then((response) => {
-        const copy = response.clone()
-        caches.open(CACHE).then((cache) => cache.put(event.request, copy)).catch(() => {})
+        if (response.ok) {
+          const copy = response.clone()
+          caches.open(CACHE).then((cache) => cache.put(event.request, copy)).catch(() => {})
+        }
         return response
       })
-      .catch(() => caches.match(event.request).then((cached) => cached || caches.match("/"))),
+      .catch(() => caches.match(event.request).then((cached) => cached || Response.error())),
   )
 })

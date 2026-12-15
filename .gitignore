@@ -1,6 +1,7 @@
 # Runtime state
 server.log
 server.pid
+bridge-token
 launcher-cache.json
 tts.log
 *.log
