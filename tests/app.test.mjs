@@ -54,7 +54,7 @@ function boot({ hash = "", micDelay = 0 } = {}) {
   const el = (id) => (elements[id] ??= new Element(id))
   const env = {
     el, micDelay, micError: null, streams: [], sockets: [], opens: [], requests: [], closeDelay: 5,
-    popup: null, stored: {},
+    popup: null, stored: {}, intervals: {},
     target: { sessionID: "ses_1", agent: "voice-readonly", directory: "/p/demo" },
     ask: async () => ({ text: "done" }),
   }
@@ -87,7 +87,7 @@ function boot({ hash = "", micDelay = 0 } = {}) {
   })
   const location = { hash, search: "", pathname: "/" }
   const replies = {
-    "/target": () => env.target, "/state": () => ({}), "/call": () => ({}), "/pair": () => ({}),
+    "/target": async () => { await sleep(1); return env.target }, "/state": () => ({}), "/call": () => ({}), "/pair": () => ({}),
     "/session": () => ({ data: { transport: { type: "websocket", url: "wss://x.invalid/", token: "t" } } }),
     "/ask": (body) => env.ask(body), "/open-url": () => ({}),
   }
@@ -96,7 +96,7 @@ function boot({ hash = "", micDelay = 0 } = {}) {
   })
   vm.runInNewContext(source, {
     window, document, location, AudioContext, WebSocket, URL, URLSearchParams, TextDecoder, setTimeout, clearTimeout,
-    setInterval: (fn, ms) => setInterval(fn, ms).unref(), clearInterval, btoa, atob, encodeURIComponent,
+    setInterval: (fn, ms) => { env.intervals[ms] = fn; return setInterval(fn, ms).unref() }, clearInterval, btoa, atob, encodeURIComponent,
     console: { log() {} }, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
     history: { replaceState: (_a, _b, url) => { location.hash = ""; env.address = url } },
     localStorage: { getItem: (key) => env.stored[key] ?? null, setItem: (key, value) => { env.stored[key] = value }, removeItem: (key) => { delete env.stored[key] } },
@@ -120,6 +120,8 @@ function boot({ hash = "", micDelay = 0 } = {}) {
   env.openSockets = () => env.sockets.filter((socket) => socket.readyState === 1).length
   env.socket = () => env.sockets.at(-1)
   env.call = async () => { el("call").click(); await sleep(40) }
+  env.document = document
+  env.lookups = () => app_requests(env, "/target")
   env.focus = () => document.fire("visibilitychange")
   env.tap = () => document.fire("pointerdown")
   env.tool = (name, args) => env.socket().receive({ toolCall: { functionCalls: [{ id: "1", name, args }] } })
@@ -127,6 +129,32 @@ function boot({ hash = "", micDelay = 0 } = {}) {
 }
 
 const RECONNECT = 1600
+const app_requests = (app, path) => app.requests.filter((request) => request.path === path).length
+
+test("the target is not looked up while the app is hidden", async () => {
+  const app = boot()
+  await sleep(10)
+  const before = app.lookups()
+  app.document.visibilityState = "hidden"
+  app.intervals[30000]()
+  await sleep(10)
+  assert.equal(app.lookups(), before)
+  app.document.visibilityState = "visible"
+  app.intervals[30000]()
+  await sleep(10)
+  assert.equal(app.lookups(), before + 1)
+})
+
+test("overlapping target lookups share one request", async () => {
+  const app = boot()
+  await sleep(10)
+  const before = app.lookups()
+  app.focus()
+  app.focus()
+  app.intervals[30000]()
+  await sleep(10)
+  assert.equal(app.lookups(), before + 1)
+})
 
 test("a normal call connects, streams and ends cleanly", async () => {
   const app = boot()

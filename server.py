@@ -15,6 +15,7 @@ import re
 import secrets
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -291,70 +292,103 @@ def api_get(path):
 SESSION_ID_RE = re.compile(r"[A-Za-z0-9_-]+\Z")
 
 
-def latest_session():
-    # Root sessions only: subagent children share the directory and are
-    # usually the newest, but the user drives the root TUI session.
-    payload = api_get("/api/session?limit=20&parentID=null")
-    if not payload or not isinstance(payload.get("data"), list) or not payload["data"]:
-        payload = api_get("/api/session?limit=20")
-    if not payload:
-        return None, None
-    sessions = payload.get("data")
-    if not isinstance(sessions, list):
-        return None, None
-    fallback = None
-    for session in sessions:
-        session_id = session.get("id")
-        if not session_id:
-            continue
-        cwd = (session.get("location") or {}).get("directory")
-        if session.get("parentID"):
-            if fallback is None:
-                fallback = (session_id, cwd)
-            continue
-        return session_id, cwd
-    return fallback or (None, None)
+def api_get_all(*paths):
+    """Fetch several paths at once. Each one starts the OpenCode CLI, which is
+    slow on a phone, so waiting for them one after another adds up."""
+    with ThreadPoolExecutor(max_workers=len(paths)) as pool:
+        return list(pool.map(api_get, paths))
 
 
-def active_session():
-    payload = api_get("/api/session/active")
-    if not payload:
-        return latest_session()
-    data = payload.get("data") or {}
-    ids = list(data.keys())
-    if len(ids) != 1:
-        # A running subagent is active alongside the root session that
-        # spawned it. Prefer the newest root session over the newest
-        # (child) session so /target stays on the TUI session.
-        candidates = []
-        for session_id in ids:
-            info = api_get(f"/api/session/{session_id}")
-            info_data = (info or {}).get("data") or {}
-            if not info_data:
-                continue
-            cwd = (info_data.get("location") or {}).get("directory")
-            updated = (info_data.get("time") or {}).get("updated") or 0
-            candidates.append((bool(info_data.get("parentID")), -updated, session_id, cwd))
-        if candidates:
-            candidates.sort()
-            return candidates[0][2], candidates[0][3]
-        return latest_session()
-    session_id = ids[0]
-    info = api_get(f"/api/session/{session_id}")
-    cwd = None
-    if info:
-        cwd = ((info.get("data") or {}).get("location") or {}).get("directory")
-    return session_id, cwd
-
-
-def latest_message_of_type(session_id, message_type):
-    payload = api_get(
-        f"/api/session/{session_id}/message?limit=1&order=desc&type={message_type}"
-    )
+def rows_of(payload):
     data = (payload or {}).get("data")
-    if isinstance(data, list) and data and isinstance(data[0], dict):
-        return data[0]
-    return None
+    return [row for row in data if isinstance(row, dict)] if isinstance(data, list) else []
+
+
+def info_of(payload):
+    data = (payload or {}).get("data")
+    return data if isinstance(data, dict) else {}
+
+
+def pick_session(active, listed):
+    """Return the session to talk to: the running one, else the latest.
+
+    Rows in the session list are complete, so a session is only fetched
+    separately when it is missing from the list.
+    """
+    active_ids = list(info_of(active))
+    known = {row.get("id"): row for row in listed}
+    missing = [session_id for session_id in active_ids if session_id not in known]
+    if missing:
+        for session_id, payload in zip(
+            missing, api_get_all(*(f"/api/session/{session_id}" for session_id in missing))
+        ):
+            known[session_id] = info_of(payload)
+    running = [known[session_id] for session_id in active_ids if known[session_id].get("id")]
+    if running:
+        # A running subagent is active alongside the root session that
+        # spawned it. Prefer the newest root session, which is the one the
+        # user drives in the TUI.
+        return min(
+            running,
+            key=lambda row: (
+                bool(row.get("parentID")),
+                -((row.get("time") or {}).get("updated") or 0),
+            ),
+        )
+    if not listed:
+        listed = rows_of(api_get("/api/session?limit=20"))
+    listed = [row for row in listed if row.get("id")]
+    roots = [row for row in listed if not row.get("parentID")]
+    return next(iter(roots or listed), None)
+
+
+ACTIVE_PATH = "/api/session/active"
+# Root sessions only: subagent children share the directory and are usually
+# the newest, but the user drives the root TUI session.
+LIST_PATH = "/api/session?limit=20&parentID=null"
+
+
+def agent_switch_path(session_id):
+    return f"/api/session/{session_id}/message?limit=1&order=desc&type=agent-switched"
+
+
+def describe_session(info, switches):
+    """The target as shown in the app header."""
+    model = info.get("model") or {}
+    model_ref = None
+    if isinstance(model, dict) and model.get("id"):
+        model_ref = f"{model.get('providerID', '')}/{model['id']}".lstrip("/")
+    # Info.agent reflects the last completed turn; a composer switch is
+    # recorded as an agent-switched message. Prefer the latest switch over
+    # the stale info.agent.
+    switch = next(iter(rows_of(switches)), {})
+    return {
+        "sessionID": info["id"],
+        "title": info.get("title"),
+        "directory": (info.get("location") or {}).get("directory"),
+        "agent": switch.get("agent") or info.get("agent") or "default",
+        "model": model_ref,
+    }
+
+
+last_target_id = None
+
+
+def current_target():
+    """Describe the session the app should show, or None if there is none."""
+    global last_target_id
+    # The target rarely changes, so ask for the previous one's agent at the
+    # same time instead of waiting to learn which session it is.
+    guess = last_target_id
+    paths = [ACTIVE_PATH, LIST_PATH] + ([agent_switch_path(guess)] if guess else [])
+    active, listed, *switches = api_get_all(*paths)
+    info = pick_session(active, rows_of(listed))
+    last_target_id = info["id"] if info else None
+    if not info:
+        return None
+    if info["id"] != guess:
+        switches = [api_get(agent_switch_path(info["id"]))]
+    return describe_session(info, switches[0])
 
 
 def api_post(path, payload, timeout=30):
@@ -392,38 +426,18 @@ def messages_after(session_id, prompt_id):
     return None
 
 
-def session_target(session_id):
-    """Describe a session as shown in the app header, or None if unavailable."""
-    data = (api_get(f"/api/session/{session_id}") or {}).get("data") or {}
-    if not data:
-        return None
-    model = data.get("model") or {}
-    model_ref = None
-    if isinstance(model, dict) and model.get("id"):
-        model_ref = f"{model.get('providerID', '')}/{model['id']}".lstrip("/")
-    # Info.agent reflects the last completed turn; a composer switch is
-    # recorded as an agent-switched message. Prefer the latest switch over
-    # the stale info.agent.
-    agent_switch = latest_message_of_type(session_id, "agent-switched")
-    return {
-        "sessionID": session_id,
-        "title": data.get("title"),
-        "directory": (data.get("location") or {}).get("directory"),
-        "agent": (agent_switch or {}).get("agent") or data.get("agent") or "default",
-        "model": model_ref,
-    }
-
-
 def check_target(session_id, agent):
     """Refuse a prompt unless the session still runs the agent the user saw."""
     if not isinstance(session_id, str) or not SESSION_ID_RE.match(session_id):
         return "No OpenCode session is selected. Nothing was sent."
-    target = session_target(session_id)
-    if target is None:
+    info, switches = api_get_all(f"/api/session/{session_id}", agent_switch_path(session_id))
+    info = info_of(info)
+    if info.get("id") != session_id:
         return "The OpenCode session shown in the app is no longer available. Nothing was sent."
-    if target["agent"] != agent:
+    current = describe_session(info, switches)["agent"]
+    if current != agent:
         return (
-            f"The session's agent changed from {agent} to {target['agent']}. Nothing was "
+            f"The session's agent changed from {agent} to {current}. Nothing was "
             "sent. Tell the user about the change and ask whether to continue."
         )
     return None
@@ -741,7 +755,9 @@ def resolve_view_path(raw_path):
     if not candidate.is_absolute():
         cwd = None
         try:
-            _, cwd = active_session()
+            active, listed = api_get_all(ACTIVE_PATH, LIST_PATH)
+            session = pick_session(active, rows_of(listed)) or {}
+            cwd = (session.get("location") or {}).get("directory")
         except Exception:  # noqa: BLE001
             cwd = None
         candidate = (Path(cwd) if cwd else Path.home()) / candidate
@@ -1066,9 +1082,7 @@ class Handler(BaseHTTPRequestHandler):
                     headers={"Location": location},
                 )
         elif path == "/target":
-            session_id, _ = active_session()
-            target = session_target(session_id) if session_id else None
-            self._send(200, json.dumps(target or {"sessionID": None}))
+            self._send(200, json.dumps(current_target() or {"sessionID": None}))
         elif path == "/state":
             base = Path.home() / ".config" / "opencode"
             state = {"mute": False, "end": False}
