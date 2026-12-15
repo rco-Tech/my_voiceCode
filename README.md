@@ -27,7 +27,7 @@ Realtime **Gemini Live voice** for [OpenCode](https://opencode.ai) on Android/Te
   - `ask_opencode` — sends a request to your active OpenCode chat and speaks its reply. If it takes longer than 15 seconds you can keep talking; the result is announced when it is ready (tasks are followed for up to 2 hours).
   - `open_maps` — sends a Google Maps route to a destination.
   - `open_url` — opens an http(s) link.
-  - `open_file` — opens a local file in the default Android app for its file type (editor for code/text, viewer for PDFs/images, and so on).
+  - `open_file` — opens a local file in the default Android app for its file type (editor for code/text, viewer for PDFs/images, and so on), or a folder in a file manager.
   - `open_app` — launches an installed Android app by name or package.
 - **Notification controls** — Mute / End from the notification shade while a call runs.
 - **Optional TTS plugin** — OpenCode chat replies can be spoken in the terminal, automatically muted during voice calls.
@@ -79,6 +79,7 @@ The browser talks to Google **directly** for audio; the bridge only mints a sing
   - `curl` (health checks)
   - `aapt2` (finds app launcher activities for `open_app`)
   - `termux-api` (speech-to-text, TTS, notifications, `termux-open` for `open_file`)
+- **Appear on top** allowed for Termux (Android Settings → Apps → Termux). Without it, Android silently stops Termux from opening files, folders or apps over the voice app.
 - Optional:
   - **Termux:Boot** for auto-starting the bridge after reboot.
   - **Pillow** (`pkg install python-pillow`) only if you want to regenerate icons.
@@ -133,7 +134,7 @@ Then:
 | `ask_opencode` | Sends a prompt to the active/latest OpenCode session, waits for the reply, returns it to Gemini | “Ask OpenCode what project I’m working on.” |
 | `open_maps` | Sends a Google Maps driving route to a destination | “Open Google Maps and drive me to Birmingham New Street station.” |
 | `open_url` | Opens an http(s) link in the browser | “Open the BBC website.” |
-| `open_file` | Opens a local file in the default Android app for its file type | “Open README.md in the default app.” |
+| `open_file` | Opens a local file in the default Android app for its file type, or a folder in a file manager | “Open README.md in the default app.” |
 | `open_app` | Launches an installed app by name or package | “Open Amazon.” / “Open com.spotify.music.” |
 
 - Maps uses a route URL with `origin=Current+Location` and `dir_action=navigate`; if Maps shows a **route preview**, tap **Start**.
@@ -259,6 +260,8 @@ Tested with **OpenCode v2.2.7** using V2 permission syntax (`agents.<name>.permi
 | “Gemini did not finish setup” | Check network; retry Call. The ephemeral token expires 60 s after creation. |
 | “Microphone paused” | Tap the page or Call; Chrome pauses mic after tab switches. |
 | Maps opens a place card / no route | Use a full address; tap the route link; press Start if a preview appears. |
+| “Android did not let Termux open another app” | In Android Settings, open Apps → Termux → **Appear on top** and turn it on. |
+| A Termux folder opens at the home folder | Android’s Files app can only be pointed at Termux’s home folder; go on from there. Shared folders such as Downloads open directly. |
 | App doesn’t open | Install `aapt2`; ensure the app is in `APP_MAP` or pass its package name. |
 | No audio | Use the volume slider/Test sound; raise the active Android stream. |
 | Links open in a Chrome sheet | Use Samsung Internet in the split pane, or tap the pill link. |

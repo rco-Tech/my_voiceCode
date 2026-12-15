@@ -105,6 +105,7 @@ function boot({ hash = "", micDelay = 0, answerMs } = {}) {
     "/target": async () => { await sleep(1); return env.target }, "/state": () => env.state ?? {}, "/call": () => ({}), "/pair": () => ({}),
     "/session": () => ({ data: { transport: { type: "websocket", url: "wss://x.invalid/", token: "t" } } }),
     "/permission": () => ({}),
+    "/open-file": () => ({ message: "Opened a" }),
     "/ask": (body) => { env.task = env.ask(body); return { job: "j1", version: 1, state: "running", permissions: [] } },
     "/ask?job=j1&seen=1": async () => {
       const news = await Promise.race([env.task, env.approval ?? new Promise(() => {})])
@@ -123,7 +124,8 @@ function boot({ hash = "", micDelay = 0, answerMs } = {}) {
     },
     open: (...args) => { env.opens.push(args); return env.popup }, focus() {},
   })
-  vm.runInNewContext(answerMs ? source.replace(/ASK_ANSWER_MS = \d+/, "ASK_ANSWER_MS = " + answerMs) : source, {
+  const quick = source.replace("OPEN_WAIT_MS = 2500", "OPEN_WAIT_MS = 100")
+  vm.runInNewContext(answerMs ? quick.replace(/ASK_ANSWER_MS = \d+/, "ASK_ANSWER_MS = " + answerMs) : quick, {
     window, document, location, AudioContext, AudioWorkletNode, WebSocket, URL, URLSearchParams, TextDecoder, setTimeout, clearTimeout,
     setInterval: (fn, ms) => { env.intervals[ms] = fn; return setInterval(fn, ms).unref() }, clearInterval, btoa, atob, encodeURIComponent,
     console: { log() {} }, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
@@ -414,9 +416,30 @@ test("links inside the file viewer do not add to the history", async () => {
   frame.contentWindow = { location: { replace: (url) => went.push(url) } }
   frame.contentDocument = { addEventListener: (_name, fn) => { click = fn } }
   frame.fire("load")
-  click({ target: { closest: () => ({ href: "/view?path=y" }) }, preventDefault() {} })
+  click({ target: { closest: () => ({ href: "http://127.0.0.1:8787/view?path=y" }) }, preventDefault() {} })
   click({ target: { closest: () => null } })
-  assert.deepEqual(went, ["/view?path=y"])
+  click({ target: { closest: () => ({ href: "http://127.0.0.1:8787/open-file?path=y" }) }, preventDefault() {} })
+  assert.deepEqual(went, ["http://127.0.0.1:8787/view?path=y"])
+  assert.deepEqual(app.requests.at(-1).body, { path: "y" })
+  await sleep(200)
+  assert.deepEqual([app.el("viewer").open, /Appear on top/.test(app.el("error").textContent)], [false, true])
+})
+
+test("a launch that Android blocks is reported, not called opened", async () => {
+  const app = boot()
+  await app.call()
+  app.socket().receive({ serverContent: { outputTranscription: { text: "See ~/a now" } } })
+  const open = app.el("transcript").querySelectorAll(".file-link")[1]
+  assert.equal(open.textContent, "Open in app")
+  open.click()
+  await sleep(200)
+  assert.match(app.el("error").textContent, /Appear on top/)
+  assert.equal(open.textContent, "Open in app")
+
+  app.tool("open_file", { path: "~/a" })
+  app.document.visibilityState = "hidden" // the other app came up
+  await sleep(20)
+  assert.equal(app.socket().sent.at(-1).toolResponse.functionResponses[0].response.result, "Opened a")
 })
 
 test("links to the app's own file viewer open inside the app too", async () => {

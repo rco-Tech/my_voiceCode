@@ -8,6 +8,8 @@
   const OUT_RATE = 24000
   const TARGET_REFRESH_MS = 30000
   const ASK_ANSWER_MS = 15000
+  const OPEN_WAIT_MS = 2500
+  const OPEN_BLOCKED = "Android did not let Termux open another app. In Android Settings, open Apps → Termux → Appear on top, turn it on, then try again."
 
   const VERSION = new URL(document.currentScript.src).searchParams.get("v")
   document.getElementById("version").textContent = "v" + VERSION
@@ -221,7 +223,12 @@
         const link = event.target.closest("a[href]")
         if (!link) return
         event.preventDefault()
-        frame.contentWindow.location.replace(link.href)
+        const target = new URL(link.href)
+        if (target.pathname !== "/open-file") return frame.contentWindow.location.replace(link.href)
+        openInApp(target.searchParams.get("path")).catch((error) => {
+          viewerEl.close() // the message is shown behind it
+          showError(error.message || String(error))
+        })
       })
     })
     viewerEl.appendChild(frame)
@@ -239,6 +246,18 @@
     return button
   }
 
+  // Android silently ignores Termux when it opens something over another app
+  // without permission, so check that this app really went to the background.
+  async function openInApp(filePath) {
+    const visible = document.visibilityState === "visible"
+    const data = await bridge("/open-file", { path: filePath })
+    for (let waited = 0; visible && document.visibilityState === "visible"; waited += 100) {
+      if (waited >= OPEN_WAIT_MS) throw new Error(OPEN_BLOCKED)
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    return data.message || "Opened " + filePath + "."
+  }
+
   function makeFileOpenButton(filePath) {
     const button = document.createElement("button")
     button.type = "button"
@@ -249,7 +268,8 @@
       button.disabled = true
       button.textContent = "Opening…"
       try {
-        await bridge("/open-file", { path: filePath })
+        const message = await openInApp(filePath)
+        if (/From there/.test(message)) addToolLine(message)
         button.textContent = "Opened"
         setTimeout(() => {
           if (!button.isConnected) return
@@ -613,14 +633,7 @@
         addToolLine("File: " + filePath)
         dbg("open_file: " + filePath.slice(0, 140))
         try {
-          const data = await bridge("/open-file", { path: filePath })
-          return {
-            id,
-            name,
-            response: {
-              result: data.message || "Opened " + filePath + " in the default app.",
-            },
-          }
+          return { id, name, response: { result: await openInApp(filePath) } }
         } catch (error) {
           dbg("open_file error " + (error.message || error))
           return { id, name, response: { error: error.message || String(error) } }

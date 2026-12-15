@@ -258,6 +258,35 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual((data["state"], data["text"]), ("failed", None))
         self.assertNotIn("OLD ANSWER", data["error"])
 
+    # Opening folders
+
+    def open_path(self, path):
+        self.commands.clear()
+        status, text, _ = self.request("POST", "/open-file", {"path": str(path)})
+        return status, json.loads(text), [c for c in self.commands if c[0] == "am"]
+
+    def test_termux_folders_open_in_files(self):
+        (self.home / "projects" / "app").mkdir(parents=True)
+        status, data, launched = self.open_path(self.home / "projects" / "app")
+        self.assertEqual((status, len(launched)), (200, 1))
+        self.assertIn("go to projects/app", data["message"])
+        self.assertIn("vnd.android.document/root", launched[0])
+        self.assertNotIn("From there", self.open_path(self.home)[1]["message"])
+
+    def test_shared_folders_open_in_my_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shared = Path(folder).resolve()
+            (shared / "Download").mkdir()
+            (shared / "private.txt").write_text("x")
+            with mock.patch.object(bridge, "SHARED_STORAGE", shared):
+                status, data, launched = self.open_path(shared / "Download")
+                self.assertEqual((status, data["message"]), (200, "Opened Download in the file manager."))
+                self.assertEqual(launched[0][-1], (shared / "Download").as_posix())
+                # Only showing folders is allowed there, not reading them.
+                self.assertEqual(self.open_path(shared / "private.txt")[0], 400)
+                self.assertEqual(self.request("GET", f"/view?path={shared.as_posix()}")[0], 400)
+            self.assertEqual(self.open_path(shared / "Download")[0::2], (400, []))
+
     # Long tasks and permissions
 
     def start_long_task(self):

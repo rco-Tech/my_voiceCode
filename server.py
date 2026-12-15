@@ -33,6 +33,8 @@ ASK_LIMIT = 2 * 60 * 60
 ASK_POLL = 20  # how long the app's request for news is held open
 MAX_REPLY_CHARS = 8000
 OPEN_TIMEOUT = 20
+SHARED_STORAGE = Path("/storage/emulated/0")
+HOME_ONLY = "Only files inside the Termux home folder can be viewed."
 # The app polls /state every 2 seconds during a call, but browsers slow a
 # hidden page down to one poll a minute, so allow for a couple of missed ones.
 CALL_TIMEOUT = 150
@@ -154,17 +156,17 @@ TOOLS = [
             {
                 "name": "open_file",
                 "description": (
-                    "Open a local file in the phone's default Android app for that "
+                    "Open a local file or folder in the phone's default Android app for that "
                     "file type (for example a text editor for code or a viewer for PDFs "
-                    "and images). Use when the user asks to open or edit a project file "
-                    "with the default app."
+                    "and images, the file manager for folders). Use when the user asks to open "
+                    "or edit a project file with the default app, or to show a folder."
                 ),
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
                         "path": {
                             "type": "STRING",
-                            "description": "Absolute or home-relative path to the local file.",
+                            "description": "Absolute or home-relative path to the local file or folder.",
                         }
                     },
                     "required": ["path"],
@@ -923,7 +925,7 @@ def open_app(app):
     return False, detail or "Could not launch the app."
 
 
-def resolve_view_path(raw_path):
+def resolve_view_path(raw_path, shared_folders=False):
     raw = (raw_path or "").strip()
     if not raw or "\x00" in raw or len(raw) > 4096:
         return None, "Invalid path."
@@ -944,7 +946,9 @@ def resolve_view_path(raw_path):
     try:
         resolved.relative_to(Path.home().resolve())
     except ValueError:
-        return None, "Only files inside the Termux home folder can be viewed."
+        if shared_folders and resolved.is_relative_to(SHARED_STORAGE) and resolved.is_dir():
+            return resolved, None
+        return None, HOME_ONLY
     return resolved, None
 
 
@@ -961,14 +965,54 @@ def guess_mime_type(path):
     return "text/plain"
 
 
+def open_folder(path):
+    """Show a folder in a file manager. Android decides which one can see it."""
+    view = ["am", "start", "--user", "0", "-a", "android.intent.action.VIEW"]
+    if path.is_relative_to(SHARED_STORAGE):
+        # Samsung's My Files opens any shared folder; other phones get Files.
+        inside = path.relative_to(SHARED_STORAGE).as_posix()
+        document = quote("primary:" + ("" if inside == "." else inside), safe="")
+        message = f"Opened {path.name if inside != '.' else 'shared storage'} in the file manager."
+        attempts = [
+            ["am", "start", "--user", "0", "-a", "samsung.myfiles.intent.action.LAUNCH_MY_FILES",
+             "--es", "samsung.myfiles.intent.extra.START_PATH", path.as_posix()],
+            [*view, "-t", "vnd.android.document/directory",
+             "-d", "content://com.android.externalstorage.documents/document/" + document],
+        ]
+    else:
+        # Termux folders are private. Termux shares them with Android's Files
+        # app only, which can be pointed at the home folder but no deeper.
+        home = Path.home().resolve()
+        root = ["-t", "vnd.android.document/root",
+                "-d", "content://com.termux.documents/root/" + quote(home.as_posix(), safe="")]
+        message = "Opened the Termux home folder in Files."
+        if path != home:
+            message += f" From there, go to {path.relative_to(home).as_posix()}."
+        attempts = [[*view, *root, "-p", "com.google.android.documentsui"], [*view, *root]]
+    detail = ""
+    for command in attempts:
+        try:
+            proc = run_cmd(command, OPEN_TIMEOUT)
+        except Exception as error:  # noqa: BLE001
+            detail = str(error)
+            continue
+        output = ((proc.stdout or "") + (proc.stderr or "")).strip()
+        if proc.returncode == 0 and "Error" not in output:
+            return True, message, path
+        detail = output[:400] or detail
+    return False, detail or "Could not open a file manager.", None
+
+
 def open_file(raw_path):
-    resolved, error = resolve_view_path(raw_path)
+    resolved, error = resolve_view_path(raw_path, shared_folders=True)
     if error:
         return False, error, None
     if not resolved.exists():
         return False, "File not found.", None
+    if resolved.is_dir():
+        return open_folder(resolved)
     if not resolved.is_file():
-        return False, "Only files can be opened in another app.", None
+        return False, "Only files and folders can be opened in another app.", None
     mime = guess_mime_type(resolved)
     try:
         proc = run_cmd(
@@ -1291,6 +1335,12 @@ class Handler(BaseHTTPRequestHandler):
             )
         }
 
+    def _skip_body(self):
+        """Hanging up on unread data can lose the refusal on its way out."""
+        length = self.headers.get("Content-Length", "")
+        if length.isdigit():
+            self.rfile.read(min(int(length), 65536))
+
     def _read_json(self):
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -1416,9 +1466,11 @@ class Handler(BaseHTTPRequestHandler):
             or not self._same_origin()
             or self.headers.get("X-Voice") != "1"
         ):
+            self._skip_body()
             self._send(403, json.dumps({"error": "forbidden"}))
             return
         if path != "/pair" and not self._paired():
+            self._skip_body()
             self._send(401, json.dumps({"error": NOT_PAIRED}))
             return
 
