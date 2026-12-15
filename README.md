@@ -306,7 +306,7 @@ node --check app.js
 
 # tests (no OpenCode, Gemini or Android needed)
 python -m unittest discover -s tests
-node --test tests/app.test.mjs
+node tests/app.test.mjs
 
 # run from the repo on an alternate port
 VOICE_PORT=8788 python server.py

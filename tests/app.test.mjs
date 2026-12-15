@@ -1,5 +1,5 @@
 // Runs the real app.js against a small fake browser.
-// Run: node --test tests/app.test.mjs
+// Run: node tests/app.test.mjs
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
