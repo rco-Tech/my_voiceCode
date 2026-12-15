@@ -1,20 +1,32 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # Start the my voiceCode voice bridge detached, then open it in the browser.
+#
+#   voice-web          start the bridge, open the app and pair that browser
+#   voice-web --pair   print the pairing link, to open in a different browser
 set -u
 
 DIR="$HOME/.local/share/opencode-voice"
 PORT="${VOICE_PORT:-8787}"
 URL="http://127.0.0.1:$PORT"
 
+pair_url() {
+  printf '%s/#pair=%s' "$URL" "$(cat "$DIR/bridge-token" 2>/dev/null)"
+}
+
 open_url() {
-  if command -v termux-open-url >/dev/null 2>&1; then
-    termux-open-url "$URL" >/dev/null 2>&1 || true
+  if [ "${1:-}" = "--pair" ]; then
+    echo "Open this link once in the browser you use for my voiceCode."
+    echo "Keep it private: it gives access to the bridge."
+    pair_url
+    echo
+  elif command -v termux-open-url >/dev/null 2>&1; then
+    termux-open-url "$(pair_url)" >/dev/null 2>&1 || true
   fi
 }
 
 if curl -fsS --max-time 2 "$URL/health" >/dev/null 2>&1; then
   echo "my voiceCode is already running: $URL"
-  open_url
+  open_url "$@"
   exit 0
 fi
 
@@ -26,7 +38,7 @@ echo $! >server.pid
 for _ in $(seq 1 20); do
   if curl -fsS --max-time 1 "$URL/health" >/dev/null 2>&1; then
     echo "my voiceCode started: $URL (pid $(cat server.pid))"
-    open_url
+    open_url "$@"
     exit 0
   fi
   sleep 0.25
