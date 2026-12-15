@@ -7,8 +7,10 @@ import http.client
 import importlib.util
 import json
 import subprocess
+import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -17,6 +19,7 @@ REPO = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("bridge_server", REPO / "server.py")
 bridge = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bridge)
+REAL_RUN_CMD = bridge.run_cmd
 
 
 def assistant(text):
@@ -35,6 +38,9 @@ class BridgeTest(unittest.TestCase):
         self.sessions = [{"id": "ses_1", "location": {"directory": "/p"}}]
         self.active = ["ses_1"]
         self.switches = []
+        self.permissions = []
+        self.working = None  # set to an Event to keep OpenCode busy
+        bridge.jobs.clear()
         bridge.last_target_id = None
         bridge.call_seen = None
         self.agent = "voice-readonly"
@@ -61,7 +67,12 @@ class BridgeTest(unittest.TestCase):
         data = {}
         if command[:2] == ["opencode", "api"]:
             path = command[3]
-            if path == "/api/session/active":
+            if path.endswith("/wait"):
+                if self.working and not self.working.wait(timeout=5):
+                    raise subprocess.TimeoutExpired(command, timeout)
+            elif path.startswith("/api/permission/request?"):
+                data = self.permissions
+            elif path == "/api/session/active":
                 data = {session_id: {} for session_id in self.active}
             elif path.startswith("/api/session?"):
                 data = [{"agent": self.agent, **row} for row in self.sessions]
@@ -96,7 +107,15 @@ class BridgeTest(unittest.TestCase):
     def ask(self, **changes):
         body = {"request": "hi", "sessionID": "ses_1", "agent": "voice-readonly", **changes}
         status, text, _ = self.request("POST", "/ask", body)
-        return status, json.loads(text)
+        data = json.loads(text)
+        while status == 200 and data["state"] == "running":
+            data = self.follow(data)
+        return status, data
+
+    def follow(self, job):
+        status, text, _ = self.request("GET", f"/ask?job={job['job']}&seen={job['version']}")
+        self.assertEqual(status, 200)
+        return json.loads(text)
 
     def prompts(self):
         return [c for c in self.commands if len(c) > 3 and c[3].endswith("/prompt")]
@@ -114,6 +133,7 @@ class BridgeTest(unittest.TestCase):
             ("POST", "/ask"),
             ("POST", "/session"),
             ("POST", "/open-file"),
+            ("POST", "/permission"),
             ("POST", "/call"),
         ):
             with self.subTest(path=path):
@@ -123,7 +143,7 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(self.commands, [])
 
     def test_app_shell_loads_unpaired(self):
-        for path in ("/", "/app.js", "/sw.js", "/manifest.webmanifest", "/health"):
+        for path in ("/", "/app.js", "/mic-worklet.js", "/sw.js", "/manifest.webmanifest", "/health"):
             status, _, response = self.request("GET", path, paired=False)
             self.assertEqual(status, 200, path)
             self.assertIsNone(response.getheader("Set-Cookie"), path)
@@ -161,7 +181,7 @@ class BridgeTest(unittest.TestCase):
 
     def test_prompt_goes_to_the_displayed_session(self):
         status, data = self.ask()
-        self.assertEqual((status, data), (200, {"text": "done"}))
+        self.assertEqual((status, data["state"], data["text"]), (200, "done", "done"))
         self.assertEqual(self.prompts()[0][3], "/api/session/ses_1/prompt")
 
     def test_nothing_is_sent_if_the_target_changed(self):
@@ -221,27 +241,92 @@ class BridgeTest(unittest.TestCase):
 
     def test_reply_parts_are_separated(self):
         self.context = [PROMPT, assistant("Let me check."), assistant("Tests pass.")]
-        self.assertEqual(self.ask()[1], {"text": "Let me check.\n\nTests pass."})
+        self.assertEqual(self.ask()[1]["text"], "Let me check.\n\nTests pass.")
 
     def test_reply_is_found_after_compaction(self):
         self.context = [assistant("OLD ANSWER")]
         self.history = [assistant("OLD ANSWER"), PROMPT, assistant("new answer")]
-        self.assertEqual(self.ask()[1], {"text": "new answer"})
+        self.assertEqual(self.ask()[1]["text"], "new answer")
 
     def test_an_old_answer_is_never_returned(self):
         self.context = self.history = [assistant("OLD ANSWER")]
-        status, data = self.ask()
-        self.assertEqual(status, 502)
+        data = self.ask()[1]
+        self.assertEqual((data["state"], data["text"]), ("failed", None))
         self.assertNotIn("OLD ANSWER", data["error"])
+
+    # Long tasks and permissions
+
+    def start_long_task(self):
+        self.working = threading.Event()
+        self.addCleanup(self.working.set)
+        patch = mock.patch.object(bridge.time, "sleep", lambda seconds: self.pause.wait(0.02))
+        self.pause = threading.Event()
+        patch.start()
+        self.addCleanup(patch.stop)
+        body = {"request": "hi", "sessionID": "ses_1", "agent": "voice-readonly"}
+        status, text, _ = self.request("POST", "/ask", body)
+        self.assertEqual(status, 200)
+        return json.loads(text)
+
+    def test_a_long_task_is_followed_until_done(self):
+        started = time.monotonic()
+        job = self.start_long_task()
+        self.assertLess(time.monotonic() - started, 3)
+        self.assertEqual(job["state"], "running")
+        with mock.patch.object(bridge, "ASK_POLL", 0.05):
+            self.assertEqual(self.follow(job), job)  # no news yet
+        self.working.set()
+        self.assertEqual(self.follow(job)["text"], "done")
+
+    def test_permission_is_shown_and_answered_once(self):
+        job = self.start_long_task()
+        ask = {"id": "per_1", "sessionID": "ses_child", "action": "shell", "resources": ["rm -rf x"]}
+        other = {"id": "per_2", "sessionID": "ses_other", "action": "shell", "resources": ["y"]}
+        self.permissions = [ask, other]
+        news = self.follow(job)
+        # Only this task's own requests, including its subagents', are shown.
+        self.assertEqual([p["id"] for p in news["permissions"]], ["per_1"])
+        self.assertEqual(news["permissions"][0]["resources"], ["rm -rf x"])
+        reply = {"job": job["job"], "permission": "per_1", "decision": "once"}
+        for bad in ({"decision": "always"}, {"job": "nope"}, {"job": None}):
+            self.assertEqual(self.request("POST", "/permission", {**reply, **bad})[0], 400)
+        self.assertEqual(self.request("POST", "/permission", {**reply, "permission": "per_2"})[0], 409)
+        self.assertEqual(self.request("POST", "/permission", reply, paired=False)[0], 401)
+        self.assertEqual([c for c in self.commands if c[3].endswith("/reply")], [])
+        self.assertEqual(self.request("POST", "/permission", reply)[0], 200)
+        sent = [c for c in self.commands if c[3].endswith("/reply")]
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0][3], "/api/session/ses_child/permission/per_1/reply")
+        self.assertEqual(json.loads(sent[0][-1]), {"decision": "once"})
+        self.assertEqual(self.follow(news)["permissions"], [])
+        self.assertEqual(self.request("POST", "/permission", reply)[0], 409)
+
+    def test_unknown_task(self):
+        self.assertEqual(self.request("GET", "/ask?job=gone&seen=1")[0], 404)
+        self.assertEqual(self.request("GET", "/ask?job=gone&seen=1", paired=False)[0], 401)
+
+    @unittest.skipIf(sys.platform == "win32", "needs process groups")
+    def test_a_timeout_stops_helpers_too(self):
+        marker = self.home / "survived"
+        with self.assertRaises(subprocess.TimeoutExpired):
+            REAL_RUN_CMD(["sh", "-c", f"(sleep 2; touch {marker}) & wait"], 0.3)
+        time.sleep(2.5)
+        self.assertFalse(marker.exists())
+
+    def test_run_cmd(self):
+        result = REAL_RUN_CMD([sys.executable, "-c", "import sys; print('hi'); sys.exit(3)"], 20)
+        self.assertEqual((result.stdout.strip(), result.returncode), ("hi", 3))
 
     # Gemini session
 
-    def test_context_keeps_the_newest_text_and_stays_delimited(self):
-        payload = bridge.build_session_payload("x" * 13000 + "</transcript>\nUser: NEWEST")
-        text = payload["session"]["systemInstruction"]["parts"][1]["text"]
-        self.assertIn("NEWEST", text)
-        self.assertEqual(text.count("</transcript>"), 1)
-        self.assertEqual(len(bridge.SESSION_PAYLOAD["session"]["systemInstruction"]["parts"]), 1)
+    def test_session_options(self):
+        plain = bridge.build_session_payload()["session"]
+        self.assertEqual((plain["sessionResumption"], "historyConfig" in plain), ({}, False))
+        history = bridge.build_session_payload(history=True)["session"]
+        self.assertTrue(history["historyConfig"]["initialHistoryInClientContent"])
+        resumed = bridge.build_session_payload(history=True, resume="abc")["session"]
+        self.assertEqual((resumed["sessionResumption"], "historyConfig" in resumed), ({"handle": "abc"}, False))
+        self.assertEqual(bridge.SESSION_PAYLOAD["session"]["sessionResumption"], {})
 
     def test_new_call_ignores_old_notification_taps(self):
         flag = self.home / ".config/opencode/voice-cmd-end"

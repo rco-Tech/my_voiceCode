@@ -1,7 +1,10 @@
-const CACHE = "my-voicecode-v34"
+// app.js registers this file as /sw.js?v=<version>, using the number in index.html.
+const VERSION = new URL(self.location.href).searchParams.get("v")
+const CACHE = "my-voicecode-v" + VERSION
 const SHELL = [
   "/",
-  "/app.js?v=34",
+  "/app.js?v=" + VERSION,
+  "/mic-worklet.js",
   "/manifest.webmanifest",
   "/icons/icon-192.png",
   "/icons/icon-512.png",

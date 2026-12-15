@@ -3,10 +3,15 @@
 #
 #   voice-web          start the bridge, open the app and pair that browser
 #   voice-web --pair   print the pairing link, to open in a different browser
+#   voice-web --start  start the bridge only (used at boot)
+#
+# VOICE_PORT changes the port (default 8787). It is remembered, so the bridge
+# uses the same port after a reboot.
 set -u
 
 DIR="$HOME/.local/share/opencode-voice"
-PORT="${VOICE_PORT:-8787}"
+PORT="${VOICE_PORT:-$(cat "$DIR/port" 2>/dev/null || echo 8787)}"
+export VOICE_PORT="$PORT"
 URL="http://127.0.0.1:$PORT"
 
 pair_url() {
@@ -14,7 +19,9 @@ pair_url() {
 }
 
 open_url() {
-  if [ "${1:-}" = "--pair" ]; then
+  if [ "${1:-}" = "--start" ]; then
+    return
+  elif [ "${1:-}" = "--pair" ]; then
     echo "Open this link once in the browser you use for my voiceCode."
     echo "Keep it private: it gives access to the bridge."
     pair_url
@@ -37,6 +44,7 @@ echo $! >server.pid
 
 for _ in $(seq 1 20); do
   if curl -fsS --max-time 1 "$URL/health" >/dev/null 2>&1; then
+    echo "$PORT" >port
     echo "my voiceCode started: $URL (pid $(cat server.pid))"
     open_url "$@"
     exit 0

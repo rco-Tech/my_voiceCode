@@ -1,5 +1,8 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # Install my_voiceCode into a Termux home directory.
+#
+#   ./install.sh         install or update the app
+#   ./install.sh --tts   also install the plugin that speaks OpenCode replies
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -10,7 +13,7 @@ BIN="$PREFIX/bin"
 echo "Installing my_voiceCode..."
 mkdir -p "$DEST/icons" "$BIN" "$HOME/.config/opencode/plugins" "$HOME/.termux/boot"
 
-install -m 644 "$ROOT/index.html" "$ROOT/app.js" "$ROOT/sw.js" "$ROOT/manifest.webmanifest" "$DEST/"
+install -m 644 "$ROOT/index.html" "$ROOT/app.js" "$ROOT/mic-worklet.js" "$ROOT/sw.js" "$ROOT/manifest.webmanifest" "$DEST/"
 install -m 755 "$ROOT/server.py" "$DEST/server.py"
 install -m 644 "$ROOT/icons/"*.png "$ROOT/icons/generate.py" "$DEST/icons/"
 
@@ -30,11 +33,17 @@ install -m 755 \
 install -m 755 "$ROOT/scripts/termux-boot-voice-web.sh" "$HOME/.termux/boot/voice-web.sh"
 
 PLUGIN="$HOME/.config/opencode/plugins/tts.ts"
+TTS="not installed (add it with: ./install.sh --tts)"
+if [ "${1:-}" = "--tts" ] || [ -f "$PLUGIN" ]; then
+  TTS="$PLUGIN"
+fi
 if [ -f "$PLUGIN" ] && ! cmp -s "$ROOT/opencode/plugins/tts.ts" "$PLUGIN"; then
   cp "$PLUGIN" "$PLUGIN.bak.$(date +%s)"
   echo "Backed up the existing TTS plugin."
 fi
-install -m 644 "$ROOT/opencode/plugins/tts.ts" "$PLUGIN"
+if [ "$TTS" = "$PLUGIN" ]; then
+  install -m 644 "$ROOT/opencode/plugins/tts.ts" "$PLUGIN"
+fi
 
 CONFIG="$HOME/.config/opencode/opencode.json"
 if [ ! -f "$CONFIG" ]; then
@@ -50,7 +59,7 @@ if [ -f "$DEST/server.pid" ]; then
 fi
 
 missing=()
-for cmd in python curl opencode termux-speech-to-text termux-open-url termux-notification aapt2; do
+for cmd in python curl opencode termux-speech-to-text termux-open termux-open-url termux-notification aapt2; do
   command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
 done
 if [ ${#missing[@]} -gt 0 ]; then
@@ -63,7 +72,7 @@ echo
 echo "Installed:"
 echo "  app:      $DEST"
 echo "  helpers:  $BIN/{voice,voice-web,voice-web-stop,tts-on,tts-off}"
-echo "  plugin:   $PLUGIN"
+echo "  plugin:   $TTS"
 echo "  boot:     $HOME/.termux/boot/voice-web.sh"
 echo
 echo "Next:"

@@ -49,7 +49,7 @@ class Element extends Emitter {
   click() { if (!this.disabled) this.fire("click") }
 }
 
-function boot({ hash = "", micDelay = 0 } = {}) {
+function boot({ hash = "", micDelay = 0, answerMs } = {}) {
   const elements = {}
   const el = (id) => (elements[id] ??= new Element(id))
   const env = {
@@ -64,16 +64,23 @@ function boot({ hash = "", micDelay = 0 } = {}) {
   class AudioContext {
     state = "running"; sampleRate = 48000; currentTime = 0; destination = {}
     async resume() {} async close() { this.state = "closed" }
+    audioWorklet = { addModule: async (url) => { env.worklet = url } }
+    constructor(options) { if (options?.sampleRate) this.sampleRate = options.sampleRate }
     createMediaStreamSource(stream) { assert.ok(stream); return node() }
     createAnalyser() { return Object.assign(node(), { getByteTimeDomainData() {} }) }
-    createScriptProcessor() { return node() } createGain() { return node() } createDynamicsCompressor() { return node() }
+    createGain() { return node() } createDynamicsCompressor() { return node() }
+  }
+  class AudioWorkletNode {
+    port = {}
+    constructor(context, name) { assert.equal(context.sampleRate, 16000); env.mic = this; env.processor = name }
+    connect() {} disconnect() {}
   }
   class WebSocket {
     static OPEN = 1
     readyState = 0; sent = []
     constructor() {
       env.sockets.push(this)
-      setTimeout(() => { if (this.readyState) return; this.readyState = 1; this.onopen(); this.receive({ setupComplete: {} }) }, 5)
+      setTimeout(() => { if (this.readyState) return; if (env.refuse) { env.refuse--; return this.drop(1008) } this.readyState = 1; this.onopen(); this.receive({ setupComplete: {} }) }, 5)
     }
     send(data) { this.sent.push(JSON.parse(data)) }
     receive(message) { this.onmessage({ data: JSON.stringify(message) }) }
@@ -81,6 +88,7 @@ function boot({ hash = "", micDelay = 0 } = {}) {
     close(code) { this.readyState = 2; setTimeout(() => this.drop(code), env.closeDelay) }
   }
   const document = Object.assign(new Emitter(), {
+    currentScript: { src: "http://127.0.0.1/app.js?v=99" },
     visibilityState: "visible", body: new Element("body"),
     getElementById: el, createElement: (tag) => new Element(tag),
     createTextNode: (text) => ({ textContent: text }),
@@ -89,16 +97,24 @@ function boot({ hash = "", micDelay = 0 } = {}) {
   const replies = {
     "/target": async () => { await sleep(1); return env.target }, "/state": () => env.state ?? {}, "/call": () => ({}), "/pair": () => ({}),
     "/session": () => ({ data: { transport: { type: "websocket", url: "wss://x.invalid/", token: "t" } } }),
-    "/ask": (body) => env.ask(body), "/open-url": () => ({}),
+    "/permission": () => ({}),
+    "/ask": (body) => { env.task = env.ask(body); return { job: "j1", version: 1, state: "running", permissions: [] } },
+    "/ask?job=j1&seen=1": async () => {
+      const news = await Promise.race([env.task, env.approval ?? new Promise(() => {})])
+      if (news.permissions) return { job: "j1", version: 2, state: "running", ...news }
+      return { job: "j1", version: 9, state: news.error ? "failed" : "done", permissions: [], ...news }
+    },
+    "/ask?job=j1&seen=2": async () => ({ job: "j1", version: 9, state: "done", permissions: [], ...(await env.task) }),
+    "/open-url": () => ({}),
   }
   const window = Object.assign(new Emitter(), {
+    history: { replaceState: (_a, _b, url) => { location.hash = ""; env.address = url } },
     open: (...args) => { env.opens.push(args); return env.popup }, focus() {},
   })
-  vm.runInNewContext(source, {
-    window, document, location, AudioContext, WebSocket, URL, URLSearchParams, TextDecoder, setTimeout, clearTimeout,
+  vm.runInNewContext(answerMs ? source.replace(/ASK_ANSWER_MS = \d+/, "ASK_ANSWER_MS = " + answerMs) : source, {
+    window, document, location, AudioContext, AudioWorkletNode, WebSocket, URL, URLSearchParams, TextDecoder, setTimeout, clearTimeout,
     setInterval: (fn, ms) => { env.intervals[ms] = fn; return setInterval(fn, ms).unref() }, clearInterval, btoa, atob, encodeURIComponent,
     console: { log() {} }, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
-    history: { replaceState: (_a, _b, url) => { location.hash = ""; env.address = url } },
     localStorage: { getItem: (key) => env.stored[key] ?? null, setItem: (key, value) => { env.stored[key] = value }, removeItem: (key) => { delete env.stored[key] } },
     navigator: { mediaDevices: { getUserMedia: async () => {
       await sleep(env.micDelay)
@@ -113,7 +129,8 @@ function boot({ hash = "", micDelay = 0 } = {}) {
       env.requests.push({ path, body, keepalive: options?.keepalive })
       if (env.offline) throw new TypeError("Failed to fetch")
       const data = await replies[path](body)
-      return { ok: !data.error, status: data.error ? 409 : 200, json: async () => data }
+      const ok = !data.error || data.state === "failed" // a failed task is still a good answer
+      return { ok, status: ok ? 200 : 409, json: async () => data }
     },
   })
   env.openMics = () => env.streams.filter((stream) => stream.track.live).length
@@ -316,7 +333,7 @@ test("an answer that outlasts the connection reaches the new session", async () 
   await sleep(20)
   const sent = app.socket().sent
   assert.equal(sent.some((m) => m.toolResponse), false)
-  assert.match(sent.at(-1).clientContent.turns[0].parts[0].text, /run tests[\s\S]*all green/)
+  assert.match(sent.at(-1).realtimeInput.text, /run tests[\s\S]*all green/)
 })
 
 test("an answer from an ended call is not read out in the next one", async () => {
@@ -330,7 +347,7 @@ test("an answer from an ended call is not read out in the next one", async () =>
   await app.call()
   finish({ text: "old answer" })
   await sleep(20)
-  assert.equal(app.socket().sent.length, 1)
+  assert.equal(app.socket().sent.some((m) => m.realtimeInput || m.toolResponse), false)
   assert.equal(app.el("status").textContent, "Listening")
 })
 
@@ -352,7 +369,9 @@ test("replayed transcript holds the spoken text, not button labels", async () =>
   app.socket().receive({ serverContent: { outputTranscription: { text: "See ~/a/b.md now" } } })
   app.socket().drop(1006)
   await sleep(RECONNECT)
-  assert.equal(app.requests.filter((r) => r.path === "/session").at(-1).body.context, "Assistant: See ~/a/b.md now")
+  assert.deepEqual(app.requests.filter((r) => r.path === "/session").at(-1).body, { history: true })
+  const { turns, turnComplete } = app.socket().sent[1].clientContent
+  assert.deepEqual([turns, turnComplete], [[{ role: "model", parts: [{ text: "See ~/a/b.md now" }] }], true])
 })
 
 test("pairing link is exchanged and removed from the address", async () => {
@@ -368,19 +387,134 @@ test("service worker handles only the app shell", () => {
   vm.runInNewContext(worker, {
     URL, Response: { error() {} }, caches: { open: async () => ({ put() {} }) },
     fetch: async () => ({ ok: false }),
-    self: { location: { origin: "http://x" }, addEventListener: (name, fn) => { handlers[name] = fn } },
+    self: { location: { origin: "http://x", href: "http://x/sw.js?v=7" }, addEventListener: (name, fn) => { handlers[name] = fn } },
   })
   const handled = (path) => {
     let hit = false
     handlers.fetch({ request: { method: "GET", url: "http://x" + path }, respondWith: () => { hit = true } })
     return hit
   }
-  assert.deepEqual(["/", "/icons/icon-192.png"].map(handled), [true, true])
-  assert.deepEqual(["/target", "/state", "/view?path=x", "/open-file?path=x"].map(handled), [false, false, false, false])
+  assert.deepEqual(["/", "/icons/icon-192.png", "/app.js?v=7", "/mic-worklet.js"].map(handled), [true, true, true, true])
+  assert.deepEqual(["/ask?job=x&seen=1", "/target", "/state", "/view?path=x", "/open-file?path=x"].map(handled), [false, false, false, false, false])
 })
 
-test("version numbers agree", () => {
+test("the version comes from one place", () => {
+  assert.equal(boot().el("version").textContent, "v99")
   const page = readFileSync(new URL("../index.html", import.meta.url), "utf8")
-  const version = page.match(/app\.js\?v=(\d+)/)[1]
-  assert.ok(page.includes(`>v${version}<`) && worker.includes(`/app.js?v=${version}`) && worker.includes(`-v${version}"`))
+  assert.equal(page.match(/v=?\d{2,}/g).length, 1)
+})
+
+test("microphone chunks are sent as they are, and not while muted", async () => {
+  const app = boot()
+  await app.call()
+  assert.deepEqual([app.worklet, app.processor], ["/mic-worklet.js", "mic"])
+  const before = app.socket().sent.length
+  app.mic.port.onmessage({ data: new Int16Array([1, -2]).buffer })
+  assert.deepEqual(app.socket().sent.at(-1).realtimeInput.audio, { mimeType: "audio/pcm;rate=16000", data: "AQD+/w==" })
+  app.el("mute").click()
+  app.mic.port.onmessage({ data: new Int16Array([1]).buffer })
+  assert.equal(app.socket().sent.length, before + 1)
+})
+
+test("the microphone worklet converts and clips samples in 40 ms chunks", () => {
+  let Processor
+  const sent = []
+  vm.runInNewContext(readFileSync(new URL("../mic-worklet.js", import.meta.url), "utf8"), {
+    AudioWorkletProcessor: class { port = { postMessage: (data) => sent.push(new Int16Array(data.slice(0))) } },
+    registerProcessor: (_name, type) => { Processor = type }, Int16Array,
+  })
+  const mic = new Processor()
+  assert.equal(mic.process([[]]), true) // no microphone input yet
+  const block = new Float32Array(128).fill(0.5)
+  block[0] = 2
+  block[1] = -2
+  for (let i = 0; i < 10; i++) mic.process([[block]])
+  assert.deepEqual(sent.map((chunk) => chunk.length), [640, 640])
+  assert.deepEqual([...sent[0].slice(0, 3)], [32767, -32768, 16383])
+})
+
+test("a dropped call resumes the same Gemini session", async () => {
+  const app = boot()
+  await app.call()
+  app.socket().receive({ serverContent: { outputTranscription: { text: "Hi" } } })
+  app.socket().receive({ sessionResumptionUpdate: { resumable: true, newHandle: "h1" } })
+  app.socket().receive({ sessionResumptionUpdate: { resumable: false } })
+  app.socket().drop(1006)
+  await sleep(RECONNECT)
+  assert.deepEqual(app.requests.filter((r) => r.path === "/session").at(-1).body, { resume: "h1" })
+  assert.equal(app.socket().sent.some((m) => m.clientContent), false)
+  app.el("end").click()
+  await app.call()
+  assert.deepEqual(app.requests.filter((r) => r.path === "/session").at(-1).body, { history: true })
+})
+
+test("if the session cannot be resumed, the transcript is used instead", async () => {
+  const app = boot()
+  await app.call()
+  app.socket().receive({ serverContent: { outputTranscription: { text: "Hi" } } })
+  app.socket().receive({ sessionResumptionUpdate: { resumable: true, newHandle: "expired" } })
+  app.refuse = 1
+  app.socket().drop(1006)
+  await sleep(RECONNECT + 60)
+  assert.deepEqual(app.requests.filter((r) => r.path === "/session").slice(-2).map((r) => r.body), [{ resume: "expired" }, { history: true }])
+  assert.equal(app.el("status").textContent, "Listening")
+})
+
+test("a planned disconnect by Gemini is bridged without ending the call", async () => {
+  const app = boot()
+  await app.call()
+  app.el("mute").click()
+  app.socket().receive({ sessionResumptionUpdate: { resumable: true, newHandle: "h2" } })
+  app.socket().receive({ goAway: { timeLeft: "10s" } })
+  await sleep(60)
+  assert.deepEqual([app.sockets.length, app.openSockets(), app.openMics(), app.el("status").textContent], [2, 1, 1, "Muted"])
+})
+
+test("a long task lets the conversation carry on and reports back later", async () => {
+  const app = boot({ answerMs: 30 })
+  let finish
+  app.ask = () => new Promise((resolve) => { finish = resolve })
+  await app.call()
+  app.tool("ask_opencode", { request: "big refactor" })
+  await sleep(60)
+  const reply = app.socket().sent.at(-1).toolResponse.functionResponses[0]
+  assert.deepEqual([reply.id, Object.keys(reply.response)], ["1", ["result"]])
+  assert.match(reply.response.result, /still working/)
+  finish({ text: "refactored" })
+  await sleep(20)
+  assert.match(app.socket().sent.at(-1).realtimeInput.text, /big refactor[\s\S]*refactored/)
+  assert.equal(app.socket().sent.filter((m) => m.toolResponse).length, 1)
+})
+
+test("a failed task is reported as a failure", async () => {
+  const app = boot()
+  app.ask = async () => ({ error: "wait failed" })
+  await app.call()
+  app.tool("ask_opencode", { request: "x" })
+  await sleep(20)
+  assert.deepEqual(app.socket().sent.at(-1).toolResponse.functionResponses[0].response, { error: "wait failed" })
+})
+
+test("a permission request is shown in full and answered by tapping", async () => {
+  const app = boot()
+  let finish
+  app.ask = () => new Promise((resolve) => { finish = resolve })
+  app.approval = Promise.resolve({ permissions: [{ id: "per_1", action: "shell", resources: ["rm -rf build"], message: null }] })
+  await app.call()
+  app.tool("ask_opencode", { request: "clean" })
+  await sleep(20)
+  assert.match(app.socket().sent.at(-1).toolResponse.functionResponses[0].response.result, /tap Allow or Reject/)
+  const [card] = app.el("approvals").children
+  assert.match(card.textContent, /shell[\s\S]*rm -rf build/)
+  const buttons = card.children.at(-1).children
+  assert.deepEqual(buttons.map((b) => b.textContent), ["Allow once", "Reject"])
+  assert.equal(app.requests.some((r) => r.path === "/permission"), false)
+  buttons[0].click()
+  buttons[0].click()
+  await sleep(10)
+  assert.deepEqual(app.requests.filter((r) => r.path === "/permission").map((r) => r.body), [{ job: "j1", permission: "per_1", decision: "once" }])
+  assert.equal(app.el("approvals").children.length, 0)
+  finish({ text: "cleaned" })
+  await sleep(20)
+  assert.match(app.socket().sent.at(-1).realtimeInput.text, /cleaned/)
 })

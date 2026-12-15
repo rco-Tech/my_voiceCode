@@ -24,7 +24,7 @@ Realtime **Gemini Live voice** for [OpenCode](https://opencode.ai) on Android/Te
 - **Installable PWA (installs as my voiceCode)** with a home-screen icon, dark UI, waveform, and a compact split-screen mode.
 - **Split-screen friendly**: a fixed mini bar (`Call · wave · Mute · End`) survives Samsung split-screen; the transcript auto-scrolls and stays scrollable.
 - **Voice tools**
-  - `ask_opencode` — sends a request to your active OpenCode chat and speaks its reply.
+  - `ask_opencode` — sends a request to your active OpenCode chat and speaks its reply. If it takes longer than 15 seconds you can keep talking; the result is announced when it is ready (tasks are followed for up to 2 hours).
   - `open_maps` — sends a Google Maps route to a destination.
   - `open_url` — opens an http(s) link.
   - `open_file` — opens a local file in the default Android app for its file type (editor for code/text, viewer for PDFs/images, and so on).
@@ -54,7 +54,8 @@ If you move the file, update the `VOICE_MEMORY_FILE` setting for the bridge and 
 ┌────────────────────────────────▼──────────────────────────────────────┐
 │ server.py — Python bridge (127.0.0.1 only)                            │
 │  • POST /session  → opencode api …/voice/session (ephemeral token)    │
-│  • POST /ask      → OpenCode prompt + wait API                        │
+│  • POST /ask      → OpenCode prompt, followed in the background       │
+│  • POST /permission → your answer to an OpenCode permission request   │
 │  • POST /open-*   → Android intents / aapt2 launcher lookup           │
 │  • GET  /view     → local file/folder viewer (Termux home only)       │
 │  • /state, /call  → notification controls + TTS mute marker          │
@@ -90,7 +91,7 @@ cd my_voiceCode
 ./install.sh
 ```
 
-`install.sh` copies the app to `~/.local/share/opencode-voice`, the helpers to `$PREFIX/bin`, the optional TTS plugin to `~/.config/opencode/plugins/`, and a Termux:Boot script.
+`install.sh` copies the app to `~/.local/share/opencode-voice`, the helpers to `$PREFIX/bin`, and a Termux:Boot script. Use `./install.sh --tts` to also install the optional TTS plugin in `~/.config/opencode/plugins/`.
 
 A static **GitHub Pages landing page** lives in [`docs/`](docs/index.html). It documents installation, split-screen, tools, and security, but the live voice app still runs locally from `voice-web`.
 
@@ -147,11 +148,12 @@ Then:
 
 ## Transcript and continuity
 
-The page stores the visible transcript in `localStorage` (last 120 lines) and restores it after a reload or PWA restart. On every new Gemini session — including auto-reconnect after focus loss — it sends the latest ~12,000 characters to the bridge, which adds them to the new session’s system instruction.
+The page stores the visible transcript in `localStorage` (last 120 lines) and restores it after a reload or PWA restart. On every new Gemini session — including auto-reconnect after focus loss — it continues the same Gemini session, with its memory intact. For a new call, or if the old session has expired, the app gives Gemini the latest ~12,000 characters as conversation history.
 
 - **Clear** in the header (tap twice) removes the stored transcript and ends an active call, so the next call starts fresh.
 - A full page reload keeps the transcript; Clear starts a new one.
 - Very long conversations replay only the most recent lines.
+- Text from tools is marked as a record, so Gemini does not mistake it for something you said.
 
 ## Audio
 
@@ -169,7 +171,7 @@ While a call is active the bridge posts an ongoing notification:
 
 ## Optional TTS in OpenCode chat
 
-`install.sh` copies `opencode/plugins/tts.ts` to `~/.config/opencode/plugins/tts.ts`. It speaks final assistant replies in the terminal via `termux-tts-speak`:
+`./install.sh --tts` copies `opencode/plugins/tts.ts` to `~/.config/opencode/plugins/tts.ts`. It speaks final assistant replies in the terminal via `termux-tts-speak`:
 
 ```bash
 tts-on    # spoken replies ON
@@ -186,8 +188,8 @@ opencode api post /api/location/reload
 
 ## Configuration
 
-- **Chat model** (for `ask_opencode` and the `voice` helper): edit `opencode/opencode.json.example` / `~/.config/opencode/opencode.json` and `scripts/voice`, or set `model` in `opencode.json`.
-- **Port**: `VOICE_PORT` (default `8787`) for both the bridge and `voice-web`.
+- **Chat model**: `ask_opencode` and the `voice` helper use the model of the OpenCode session they talk to, so change it there. `model` in `~/.config/opencode/opencode.json` sets the default for new sessions. `VOICE_MODEL` overrides it for the `voice` helper only.
+- **Port**: run `VOICE_PORT=8790 voice-web` to change it (default `8787`). The choice is remembered, including after a reboot.
 - **App names**: extend `APP_MAP` in `server.py` with `"name": "package"` entries.
 - **Maps destination**: give a full street address or a specific place name; “Hilton, London” is ambiguous and may show a search card.
 
@@ -202,12 +204,16 @@ opencode api post /api/location/reload
 - **Pairing:** other apps on the phone can also reach `127.0.0.1`, so the bridge only answers paired browsers. `voice-web` pairs the browser it opens using a random token in `~/.local/share/opencode-voice/bridge-token`, which the browser keeps as an `HttpOnly`, `SameSite=Strict` cookie. Keep the token and pairing link private. To unpair every browser, delete `bridge-token` and run `voice-web` again. Requests from other websites or hostnames are refused.
 - **User memory:** if `memory.md` exists, up to 6,000 characters of it are sent to Gemini with each new session.
 - The local `/view` route renders files and folder listings only inside the Termux home folder (paths are resolved and checked, previews are capped at 2 MB, and HTML is escaped). Its **Open in default app** button and `POST /open-file` hand validated files to `termux-open` with the appropriate MIME type.
-- **Cloud voice:** microphone audio is sent to Google Gemini Live. On every new session/reconnect, the latest ~12,000 characters of the visible transcript are also sent to Gemini as system context. Clear in the header starts a new transcript.
+- **Cloud voice:** microphone audio is sent to Google Gemini Live. On every new session/reconnect, the latest ~12,000 characters of the visible transcript may also be sent to Gemini as history. Clear in the header starts a new transcript.
 - Gemini keys stay in OpenCode's credential store; the bridge requests **single-use ephemeral tokens** for each call. No API keys, tokens, logs, PIDs, or caches are committed (`.gitignore`).
 - `ask_opencode` sends prompts to your **sole running** OpenCode session, or the **latest** one if there is no single active session. It can edit files or run tools under your OpenCode permissions; the voice assistant is *instructed* to confirm destructive changes — see [Permissions](#permissions).
 - The helper tab and page only talk to localhost and Google's Live endpoint.
 
 ## Permissions
+
+### Approving from the app
+
+If an OpenCode rule is set to `ask`, the request appears in the app with the full command or file and two buttons: **Allow once** and **Reject**. Only a tap can approve it; Gemini cannot. Requests appear for tasks you started by voice, including their subagents.
 
 ### What the confirmation does — and does not — do
 
@@ -266,6 +272,7 @@ Tested with **OpenCode v2.2.7** using V2 permission syntax (`agents.<name>.permi
 my_voiceCode/
 ├── index.html               # PWA UI
 ├── app.js                   # Gemini Live client + tools
+├── mic-worklet.js           # microphone capture
 ├── sw.js                    # service worker
 ├── manifest.webmanifest     # PWA manifest
 ├── server.py                # local bridge (127.0.0.1:8787)
@@ -301,7 +308,7 @@ my_voiceCode/
 ## Development
 
 ```bash
-# syntax checks
+# syntax checks (GitHub runs these and the tests for every pull request)
 python -m py_compile server.py
 node --check app.js
 
