@@ -49,7 +49,7 @@ class Element extends Emitter {
   click() { if (!this.disabled) this.fire("click") }
 }
 
-function boot({ hash = "", micDelay = 0, answerMs } = {}) {
+function boot({ hash = "", micDelay = 0, answerMs, platform = "android" } = {}) {
   const elements = {}
   const el = (id) => (elements[id] ??= new Element(id))
   Object.assign(el("viewer"), {
@@ -61,7 +61,7 @@ function boot({ hash = "", micDelay = 0, answerMs } = {}) {
     frames: () => el("viewer").children.map((frame) => frame.src),
     back: () => window.history.back(),
     el, micDelay, micError: null, streams: [], sockets: [], opens: [], requests: [], closeDelay: 5,
-    popup: null, stored: {}, intervals: {},
+    platform, popup: null, stored: {}, intervals: {},
     target: { sessionID: "ses_1", agent: "voice-readonly", directory: "/p/demo" },
     ask: async () => ({ text: "done" }),
   }
@@ -102,6 +102,7 @@ function boot({ hash = "", micDelay = 0, answerMs } = {}) {
   })
   const location = { hash, search: "", pathname: "/", port: "8787" }
   const replies = {
+    "/health": async () => ({ ok: true, platform: env.platform }),
     "/target": async () => { await sleep(1); return env.target }, "/state": () => env.state ?? {}, "/call": () => ({}), "/pair": () => ({}),
     "/session": () => ({ data: { transport: { type: "websocket", url: "wss://x.invalid/", token: "t" } } }),
     "/permission": () => ({}),
@@ -420,6 +421,7 @@ test("links inside the file viewer do not add to the history", async () => {
   click({ target: { closest: () => null } })
   click({ target: { closest: () => ({ href: "http://127.0.0.1:8787/open-file?path=y" }) }, preventDefault() {} })
   assert.deepEqual(went, ["http://127.0.0.1:8787/view?path=y"])
+  await sleep(10)
   assert.deepEqual(app.requests.at(-1).body, { path: "y" })
   await sleep(200)
   assert.deepEqual([app.el("viewer").open, /Appear on top/.test(app.el("error").textContent)], [false, true])
@@ -477,9 +479,80 @@ test("a permission request closes the file viewer that would cover it", async ()
 test("pairing link is exchanged and removed from the address", async () => {
   const app = boot({ hash: "#pair=abc-123_x" })
   await sleep(10)
-  assert.deepEqual(app.requests.map((r) => r.path), ["/pair", "/target"])
-  assert.equal(app.requests[0].body.token, "abc-123_x")
+  assert.deepEqual(app.requests.map((r) => r.path), ["/health", "/pair", "/target"])
+  assert.equal(app.requests[1].body.token, "abc-123_x")
   assert.equal(app.address, "/")
+})
+
+test("on Windows a call does not open the helper tab", async () => {
+  const app = boot({ platform: "windows" })
+  await app.call()
+  assert.equal(app.opens.length, 0)
+  assert.equal(app.el("status").textContent, "Listening")
+})
+
+test("on Windows the header shows only the folder name", async () => {
+  const app = boot({ platform: "windows" })
+  app.target = { sessionID: "ses_1", agent: "voice-readonly", directory: "C:\\Projects\\my_voiceCode" }
+  app.focus()
+  await sleep(10)
+  const text = app.el("target").textContent
+  assert.match(text, /my_voiceCode/)
+  assert.doesNotMatch(text, /Projects|C:/)
+})
+
+test("on Windows opening a file does not wait for the page to hide", async () => {
+  const app = boot({ platform: "windows" })
+  await app.call()
+  app.socket().receive({ serverContent: { outputTranscription: { text: "See ~/a now" } } })
+  const open = app.el("transcript").querySelectorAll(".file-link")[1]
+  open.click()
+  await sleep(20) // shorter than the test's Android launch timeout
+  assert.equal(open.textContent, "Opened")
+  assert.equal(app.el("error").textContent, "")
+})
+
+test("on Windows links open through the bridge, not a pop-up", async () => {
+  const app = boot({ platform: "windows" })
+  await app.call()
+  app.popup = { location: {}, document: null }
+  app.tool("open_url", { url: "https://example.com" })
+  await sleep(20)
+  assert.equal(app.opens.length, 0)
+  assert.equal(app.requests.filter((r) => r.path === "/open-url").length, 1)
+  const result = app.socket().sent.at(-1).toolResponse.functionResponses[0].response.result
+  assert.match(result, /default browser/)
+  assert.doesNotMatch(result, /Chrome/)
+})
+
+test("on Windows an unreachable bridge gets Windows advice", async () => {
+  const app = boot({ platform: "windows" })
+  await sleep(10)
+  app.offline = true
+  await app.call()
+  assert.match(app.el("error").textContent, /Start the bridge/)
+  assert.doesNotMatch(app.el("error").textContent, /Termux/)
+})
+
+test("Windows paths are recognised in transcripts", async () => {
+  const app = boot({ platform: "windows" })
+  await app.call()
+  const text =
+    "See C:\\Projects\\app\\main.ts and C:/Users/me/notes.md and src\\lib\\a.ts " +
+    "and `C:\\Program Files\\My App\\readme.txt`."
+  app.socket().receive({ serverContent: { outputTranscription: { text } } })
+  const buttons = app.el("transcript").querySelectorAll(".file-link")
+  assert.equal(buttons.length, 8) // View file + Open in app for four paths
+  const expected = [
+    "C:\\Projects\\app\\main.ts",
+    "C:/Users/me/notes.md",
+    "src\\lib\\a.ts",
+    "C:\\Program Files\\My App\\readme.txt",
+  ]
+  for (let index = 0; index < expected.length; index++) {
+    buttons[index * 2].click()
+    assert.equal(app.frames().at(-1), "/view?path=" + encodeURIComponent(expected[index]))
+  }
 })
 
 test("service worker handles only the app shell", () => {

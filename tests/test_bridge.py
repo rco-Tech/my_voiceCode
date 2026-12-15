@@ -46,8 +46,12 @@ class BridgeTest(unittest.TestCase):
         self.agent = "voice-readonly"
         self.context = [PROMPT, assistant("done")]
         self.history = []
+        self.platform = bridge.load_platform("android")
+        self.platform.configure(self.home)
         for patch in (
+            mock.patch.object(bridge, "PLATFORM", self.platform),
             mock.patch.object(bridge, "run_cmd", self.fake_command),
+            mock.patch.object(self.platform, "run_cmd", self.fake_command),
             mock.patch.object(bridge, "TOKEN_FILE", self.home / "bridge-token"),
             mock.patch.object(bridge, "MEMORY_FILE", self.home / "memory.md"),
             mock.patch.object(bridge.Path, "home", lambda: self.home),
@@ -102,7 +106,7 @@ class BridgeTest(unittest.TestCase):
         data = json.dumps(body or {}) if method == "POST" else None
         connection.request(method, path, data, headers)
         response = connection.getresponse()
-        return response.status, response.read().decode(), response
+        return response.status, response.read().decode("utf-8", "replace"), response
 
     def ask(self, **changes):
         body = {"request": "hi", "sessionID": "ses_1", "agent": "voice-readonly", **changes}
@@ -147,6 +151,44 @@ class BridgeTest(unittest.TestCase):
             status, _, response = self.request("GET", path, paired=False)
             self.assertEqual(status, 200, path)
             self.assertIsNone(response.getheader("Set-Cookie"), path)
+
+    def test_health_reports_the_platform(self):
+        status, text, _ = self.request("GET", "/health", paired=False)
+        self.assertEqual((status, json.loads(text)), (200, {"ok": True, "platform": "android"}))
+        windows = bridge.load_platform("windows")
+        with mock.patch.object(bridge, "PLATFORM", windows):
+            status, text, _ = self.request("GET", "/health", paired=False)
+        self.assertEqual(json.loads(text), {"ok": True, "platform": "windows"})
+
+    def test_icons_only_serve_plain_names(self):
+        self.assertEqual(self.request("GET", "/icons/icon-192.png", paired=False)[0], 200)
+        for path in ("/icons/D:x.png", "/icons/../index.html", "/icons/..%5Cx.png", "/icons/x.svg"):
+            with self.subTest(path=path):
+                self.assertEqual(self.request("GET", path, paired=False)[0], 404)
+
+    def test_windows_wording_reaches_unpaired_errors(self):
+        windows = bridge.load_platform("windows")
+        with mock.patch.object(bridge, "PLATFORM", windows):
+            status, text, _ = self.request("GET", "/target", paired=False)
+        self.assertEqual(status, 401)
+        self.assertEqual(json.loads(text)["error"], windows.NOT_PAIRED)
+        self.assertNotIn("Termux", text)
+
+    def test_pythonw_writes_to_a_log_file(self):
+        with mock.patch.object(bridge, "STATE_DIR", self.home), mock.patch.object(
+            bridge.sys, "stdout", None
+        ), mock.patch.object(bridge.sys, "stderr", None):
+            bridge.ensure_log_streams()
+            print("hello")
+            bridge.sys.stderr.write("oops\n")
+            self.assertIsNotNone(bridge.sys.stdout)
+            bridge.sys.stdout.close()
+        self.assertEqual((self.home / "server.log").read_text(encoding="utf-8"), "hello\noops\n")
+
+    def test_a_second_bridge_cannot_share_the_port(self):
+        with self.assertRaises(OSError):
+            second = bridge.ThreadingHTTPServer(("127.0.0.1", self.port), bridge.Handler)
+            second.server_close()
 
     def test_pairing_gives_a_protected_cookie_that_works(self):
         status, _, _ = self.request("POST", "/pair", {"token": "wrong"}, paired=False)
@@ -278,7 +320,7 @@ class BridgeTest(unittest.TestCase):
             shared = Path(folder).resolve()
             (shared / "Download").mkdir()
             (shared / "private.txt").write_text("x")
-            with mock.patch.object(bridge, "SHARED_STORAGE", shared):
+            with mock.patch.object(self.platform, "SHARED_STORAGE", shared):
                 status, data, launched = self.open_path(shared / "Download")
                 self.assertEqual((status, data["message"]), (200, "Opened Download in the file manager."))
                 self.assertEqual(launched[0][-1], (shared / "Download").as_posix())
@@ -403,6 +445,74 @@ class BridgeTest(unittest.TestCase):
         ), self.assertRaises(Stop):
             bridge.watch_calls()
         self.assertFalse(marker.exists())
+
+    def test_a_too_long_request_is_reported_cleanly(self):
+        with mock.patch.object(bridge, "run_cmd", side_effect=bridge.CommandTooLong):
+            payload, error = bridge.api_post("/api/session/ses_1/prompt", {"text": "x"})
+        self.assertIsNone(payload)
+        self.assertIn("too long", error)
+        self.assertIn("Nothing was sent", error)
+
+    def test_unpaired_errors_use_the_android_wording(self):
+        status, text, _ = self.request("GET", "/target", paired=False)
+        self.assertEqual((status, json.loads(text)["error"]), (401, self.platform.NOT_PAIRED))
+
+    def test_main_stops_with_a_clear_message_without_opencode(self):
+        with mock.patch.object(bridge, "opencode", side_effect=RuntimeError("OpenCode was not found")), mock.patch(
+            "builtins.print"
+        ) as printed:
+            self.assertEqual(bridge.main(), 1)
+        self.assertIn("OpenCode was not found", printed.call_args[0][0])
+
+    def test_main_stops_with_a_clear_message_when_the_port_is_taken(self):
+        class Taken:
+            def __init__(self, *args, **kwargs):
+                raise OSError("address in use")
+
+        with mock.patch.object(bridge, "load_token", return_value="t"), mock.patch.object(
+            bridge, "ThreadingHTTPServer", Taken
+        ), mock.patch("builtins.print") as printed:
+            self.assertEqual(bridge.main(), 1)
+        messages = " ".join(str(call.args[0]) for call in printed.call_args_list)
+        self.assertIn("could not listen", messages)
+        self.assertIn(str(bridge.PORT), messages)
+
+
+class RunCmdTest(unittest.TestCase):
+    """Real child processes, not fakes: arguments, encoding and timeouts."""
+
+    def test_arguments_are_passed_through_without_a_shell(self):
+        text = 'quote " & echo INJECTED %USERNAME%\nline two café 🎉'
+        script = "import sys; sys.stdout.buffer.write(sys.argv[1].encode('utf-8'))"
+        result = REAL_RUN_CMD([sys.executable, "-c", script, text], 20)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, text)
+        self.assertEqual(result.stderr, "")
+
+    def test_bad_utf8_is_replaced_instead_of_failing(self):
+        script = "import sys; sys.stdout.buffer.write(b'ok \\xff end')"
+        result = REAL_RUN_CMD([sys.executable, "-c", script], 20)
+        self.assertEqual(result.stdout, "ok \ufffd end")
+
+    def test_a_timeout_stops_the_whole_process_tree(self):
+        with tempfile.TemporaryDirectory() as folder:
+            marker = Path(folder) / "survived"
+            script = (
+                "import subprocess, sys, time\n"
+                "subprocess.Popen([sys.executable, '-c', "
+                "'import time, pathlib, sys; time.sleep(1.5); "
+                "pathlib.Path(sys.argv[1]).write_text(\"x\")', sys.argv[1]])\n"
+                "time.sleep(30)\n"
+            )
+            with self.assertRaises(subprocess.TimeoutExpired):
+                REAL_RUN_CMD([sys.executable, "-c", script, str(marker)], 0.5)
+            time.sleep(2.2)
+            self.assertFalse(marker.exists())
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows command-line limit")
+    def test_a_command_line_over_the_windows_limit_is_refused_before_running(self):
+        with self.assertRaises(bridge.CommandTooLong):
+            REAL_RUN_CMD([sys.executable, "-c", "pass", "x" * 33000], 5)
 
 
 if __name__ == "__main__":
