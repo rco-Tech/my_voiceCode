@@ -414,9 +414,10 @@
     }
   }
 
-  async function bridge(path, body) {
+  async function bridge(path, body, { keepalive = false } = {}) {
     const response = await fetch(path, {
       method: "POST",
+      keepalive, // lets the request finish after the page has closed
       headers: { "Content-Type": "application/json", "X-Voice": "1" },
       body: JSON.stringify(body || {}),
     })
@@ -917,6 +918,9 @@
         dbg("mute from notification")
         toggleMute()
       }
+      // The bridge ends calls it stops hearing from, for example while the
+      // phone froze this page. This one is still running, so say so.
+      if (state.active === false) void markCall({ active: true })
     } catch {}
   }
 
@@ -1327,7 +1331,13 @@
   setInterval(() => {
     if (document.visibilityState === "visible") void refreshTarget()
   }, TARGET_REFRESH_MS)
-  window.addEventListener("pagehide", saveTranscript)
+  window.addEventListener("pagehide", () => {
+    saveTranscript()
+    if (!wantCall) return
+    endCall()
+    // Sent directly: the marker queue may not get another turn.
+    void bridge("/call", { active: false }, { keepalive: true }).catch(() => {})
+  })
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") saveTranscript()
   })

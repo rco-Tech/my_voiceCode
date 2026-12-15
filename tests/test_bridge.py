@@ -36,6 +36,7 @@ class BridgeTest(unittest.TestCase):
         self.active = ["ses_1"]
         self.switches = []
         bridge.last_target_id = None
+        bridge.call_seen = None
         self.agent = "voice-readonly"
         self.context = [PROMPT, assistant("done")]
         self.history = []
@@ -251,6 +252,39 @@ class BridgeTest(unittest.TestCase):
         flag.touch()
         self.request("POST", "/call", {"active": True})
         self.assertTrue(json.loads(self.request("GET", "/state")[1])["end"])
+
+    def test_a_silent_app_ends_the_call(self):
+        marker = self.home / ".config/opencode/voice-call"
+        with mock.patch.object(bridge.time, "monotonic", lambda: self.clock):
+            self.clock = 1000
+            self.request("POST", "/call", {"active": True, "start": True})
+            self.clock += bridge.CALL_TIMEOUT - 1
+            self.assertFalse(bridge.stop_call(silent_for=bridge.CALL_TIMEOUT))
+            self.assertTrue(json.loads(self.request("GET", "/state")[1])["active"])
+            self.clock += bridge.CALL_TIMEOUT - 1  # the poll above kept it alive
+            self.assertFalse(bridge.stop_call(silent_for=bridge.CALL_TIMEOUT))
+            self.assertTrue(marker.exists())
+            self.clock += 1
+            self.commands.clear()
+            self.assertTrue(bridge.stop_call(silent_for=bridge.CALL_TIMEOUT))
+            self.assertFalse(marker.exists())
+            self.assertEqual(self.commands, [["termux-notification-remove", "voice-call"]])
+            self.assertFalse(bridge.stop_call(silent_for=bridge.CALL_TIMEOUT))
+            self.assertFalse(json.loads(self.request("GET", "/state")[1])["active"])
+
+    def test_a_marker_left_by_an_earlier_run_is_cleared(self):
+        marker = self.home / ".config/opencode/voice-call"
+        marker.parent.mkdir(parents=True)
+        marker.touch()
+
+        class Stop(BaseException):
+            pass
+
+        with mock.patch.object(bridge, "CALL_TIMEOUT", 0), mock.patch.object(
+            bridge.time, "sleep", mock.Mock(side_effect=[None, Stop])
+        ), self.assertRaises(Stop):
+            bridge.watch_calls()
+        self.assertFalse(marker.exists())
 
 
 if __name__ == "__main__":

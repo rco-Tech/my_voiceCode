@@ -87,7 +87,7 @@ function boot({ hash = "", micDelay = 0 } = {}) {
   })
   const location = { hash, search: "", pathname: "/" }
   const replies = {
-    "/target": async () => { await sleep(1); return env.target }, "/state": () => ({}), "/call": () => ({}), "/pair": () => ({}),
+    "/target": async () => { await sleep(1); return env.target }, "/state": () => env.state ?? {}, "/call": () => ({}), "/pair": () => ({}),
     "/session": () => ({ data: { transport: { type: "websocket", url: "wss://x.invalid/", token: "t" } } }),
     "/ask": (body) => env.ask(body), "/open-url": () => ({}),
   }
@@ -110,7 +110,7 @@ function boot({ hash = "", micDelay = 0 } = {}) {
     } } },
     fetch: async (path, options) => {
       const body = options?.body ? JSON.parse(options.body) : undefined
-      env.requests.push({ path, body })
+      env.requests.push({ path, body, keepalive: options?.keepalive })
       if (env.offline) throw new TypeError("Failed to fetch")
       const data = await replies[path](body)
       return { ok: !data.error, status: data.error ? 409 : 200, json: async () => data }
@@ -122,6 +122,7 @@ function boot({ hash = "", micDelay = 0 } = {}) {
   env.call = async () => { el("call").click(); await sleep(40) }
   env.document = document
   env.lookups = () => app_requests(env, "/target")
+  env.close = () => window.fire("pagehide")
   env.focus = () => document.fire("visibilitychange")
   env.tap = () => document.fire("pointerdown")
   env.tool = (name, args) => env.socket().receive({ toolCall: { functionCalls: [{ id: "1", name, args }] } })
@@ -165,6 +166,39 @@ test("a normal call connects, streams and ends cleanly", async () => {
   await sleep(20)
   assert.deepEqual([app.openMics(), app.openSockets(), app.el("status").textContent], [0, 0, "Ready"])
   assert.deepEqual(app.requests.filter((r) => r.path === "/call").map((r) => r.body), [{ active: true, start: true }, { active: false }])
+})
+
+test("closing the app ends the call and tells the bridge", async () => {
+  const app = boot()
+  await app.call()
+  app.close()
+  const last = app.requests.at(-1)
+  assert.deepEqual([last.path, last.body, last.keepalive], ["/call", { active: false }, true])
+  await sleep(20)
+  assert.deepEqual([app.openMics(), app.openSockets()], [0, 0])
+})
+
+test("closing the app without a call sends nothing", async () => {
+  const app = boot()
+  await sleep(10)
+  const before = app.requests.length
+  app.close()
+  await sleep(10)
+  assert.equal(app.requests.length, before)
+})
+
+test("a running call the bridge gave up on is marked again", async () => {
+  const app = boot()
+  await app.call()
+  const marks = () => app.requests.filter((r) => r.path === "/call").map((r) => r.body)
+  app.state = { active: true }
+  app.intervals[2000]()
+  await sleep(10)
+  assert.equal(marks().length, 1)
+  app.state = { active: false }
+  app.intervals[2000]()
+  await sleep(10)
+  assert.deepEqual(marks().at(-1), { active: true })
 })
 
 test("End while connecting leaves no microphone or connection open", async () => {

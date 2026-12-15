@@ -15,6 +15,8 @@ import re
 import secrets
 import subprocess
 import sys
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,6 +30,10 @@ OPENCODE = "opencode"
 OPENCODE_MODEL = "opencode-go/deepseek-v4.1-flash"
 ASK_TIMEOUT = 180
 OPEN_TIMEOUT = 20
+# The app polls /state every 2 seconds during a call, but browsers slow a
+# hidden page down to one poll a minute, so allow for a couple of missed ones.
+CALL_TIMEOUT = 150
+CALL_CHECK_INTERVAL = 15
 TOKEN_FILE = ROOT / "bridge-token"
 # Cookies are shared by every port on a host, so each bridge needs its own name.
 COOKIE_NAME = f"voice_bridge_{PORT}"
@@ -954,6 +960,106 @@ def render_view(path):
     )
 
 
+call_lock = threading.Lock()
+call_seen = None  # when the app was last heard from, or None without a call
+
+
+def call_file(name):
+    return Path.home() / ".config" / "opencode" / name
+
+
+def start_call(new):
+    """Mark a call as running (this mutes the TTS plugin) and notify."""
+    global call_seen
+    with call_lock:
+        call_seen = time.monotonic()
+        marker = call_file("voice-call")
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
+        mute_file = call_file("voice-cmd-mute")
+        end_file = call_file("voice-cmd-end")
+        if new:
+            # A tap on an old notification must not affect this call.
+            mute_file.unlink(missing_ok=True)
+            end_file.unlink(missing_ok=True)
+        try:
+            run_cmd(
+                [
+                    "termux-notification",
+                    "-i",
+                    "voice-call",
+                    "--ongoing",
+                    "--alert-once",
+                    "--priority",
+                    "low",
+                    "-t",
+                    "my voiceCode",
+                    "-c",
+                    "Call in progress",
+                    "--button1",
+                    "Mute",
+                    "--button1-action",
+                    f"touch {mute_file}",
+                    "--button2",
+                    "End call",
+                    "--button2-action",
+                    f"touch {end_file}",
+                ],
+                15,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def stop_call(silent_for=None):
+    """Clear the call. With silent_for, only if the app has been silent that long."""
+    global call_seen
+    with call_lock:
+        if silent_for is not None:
+            if call_seen is None or time.monotonic() - call_seen < silent_for:
+                return False
+        call_seen = None
+        call_file("voice-call").unlink(missing_ok=True)
+        try:
+            run_cmd(["termux-notification-remove", "voice-call"], 10)
+        except Exception:  # noqa: BLE001
+            pass
+        return True
+
+
+def poll_call():
+    """Report notification taps once, and note that the app is still there."""
+    global call_seen
+    active = call_file("voice-call").exists()
+    if active:
+        call_seen = time.monotonic()
+    state = {"mute": False, "end": False, "active": active}
+    for key, filename in (("mute", "voice-cmd-mute"), ("end", "voice-cmd-end")):
+        flag = call_file(filename)
+        if flag.exists():
+            state[key] = True
+            try:
+                flag.unlink()
+            except OSError:
+                pass
+    return state
+
+
+def watch_calls():
+    """End calls whose app was closed or killed without saying so."""
+    global call_seen
+    if call_file("voice-call").exists():
+        # Left by an earlier run. Give the app a chance to show it is alive.
+        call_seen = time.monotonic()
+    while True:
+        time.sleep(CALL_CHECK_INTERVAL)
+        try:
+            if stop_call(silent_for=CALL_TIMEOUT):
+                sys.stderr.write("call ended: the app stopped responding\n")
+        except Exception as error:  # noqa: BLE001
+            sys.stderr.write("call watcher error: %s\n" % error)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "OpenCodeVoice/1.1"
 
@@ -1084,17 +1190,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/target":
             self._send(200, json.dumps(current_target() or {"sessionID": None}))
         elif path == "/state":
-            base = Path.home() / ".config" / "opencode"
-            state = {"mute": False, "end": False}
-            for key, filename in (("mute", "voice-cmd-mute"), ("end", "voice-cmd-end")):
-                flag = base / filename
-                if flag.exists():
-                    state[key] = True
-                    try:
-                        flag.unlink()
-                    except Exception:
-                        pass
-            self._send(200, json.dumps(state))
+            self._send(200, json.dumps(poll_call()))
         elif path == "/manifest.webmanifest":
             self._send(
                 200,
@@ -1179,50 +1275,11 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/call":
-            marker = Path.home() / ".config" / "opencode" / "voice-call"
             try:
                 if body.get("active"):
-                    marker.parent.mkdir(parents=True, exist_ok=True)
-                    marker.touch()
-                    mute_file = marker.parent / "voice-cmd-mute"
-                    end_file = marker.parent / "voice-cmd-end"
-                    if body.get("start"):
-                        # A tap on an old notification must not affect this call.
-                        mute_file.unlink(missing_ok=True)
-                        end_file.unlink(missing_ok=True)
-                    try:
-                        run_cmd(
-                            [
-                                "termux-notification",
-                                "-i",
-                                "voice-call",
-                                "--ongoing",
-                                "--alert-once",
-                                "--priority",
-                                "low",
-                                "-t",
-                                "my voiceCode",
-                                "-c",
-                                "Call in progress",
-                                "--button1",
-                                "Mute",
-                                "--button1-action",
-                                f"touch {mute_file}",
-                                "--button2",
-                                "End call",
-                                "--button2-action",
-                                f"touch {end_file}",
-                            ],
-                            15,
-                        )
-                    except Exception:
-                        pass
+                    start_call(bool(body.get("start")))
                 else:
-                    marker.unlink(missing_ok=True)
-                    try:
-                        run_cmd(["termux-notification-remove", "voice-call"], 10)
-                    except Exception:
-                        pass
+                    stop_call()
             except Exception as error:  # noqa: BLE001
                 self._send(500, json.dumps({"error": str(error)}))
                 return
@@ -1295,6 +1352,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     token = load_token()
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    threading.Thread(target=watch_calls, daemon=True).start()
     print(f"my voiceCode voice: http://127.0.0.1:{PORT}")
     if sys.stdout.isatty():  # never write the token to server.log
         print(f"Pair a browser: http://127.0.0.1:{PORT}/#pair={token}")
