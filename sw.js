@@ -1,7 +1,7 @@
-const CACHE = "my-voicecode-v33"
+const CACHE = "my-voicecode-v34"
 const SHELL = [
   "/",
-  "/app.js?v=33",
+  "/app.js?v=34",
   "/manifest.webmanifest",
   "/icons/icon-192.png",
   "/icons/icon-512.png",

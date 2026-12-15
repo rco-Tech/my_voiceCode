@@ -164,6 +164,7 @@ The page stores the visible transcript in `localStorage` (last 120 lines) and re
 While a call is active the bridge posts an ongoing notification:
 
 - **Mute** / **End call** buttons. Mute stays on if the call reconnects.
+- Closing the app ends the call. If Android kills it without warning, the bridge clears the notification and lets spoken replies resume after about 2½ minutes.
 - The page polls `/state` and applies the action; ending from the notification also stops auto-reconnect.
 
 ## Optional TTS in OpenCode chat
