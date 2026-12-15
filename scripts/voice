@@ -6,7 +6,9 @@
 #               (press Ctrl+V in the OpenCode prompt to paste it there)
 set -u
 
-MODEL="opencode-go/deepseek-v4.1-flash"
+# Set VOICE_MODEL to use a different model from the session's own.
+MODEL=()
+[ -n "${VOICE_MODEL:-}" ] && MODEL=(-m "$VOICE_MODEL")
 PREFIX="/data/data/com.termux/files/usr"
 
 text="$("$PREFIX/bin/termux-speech-to-text")"
@@ -36,7 +38,7 @@ except Exception:
 print(next(iter(data)) if len(data) == 1 else "")' 2>/dev/null)"
 
 if [ -n "$sid" ]; then
-  exec "$PREFIX/bin/opencode" run -s "$sid" -m "$MODEL" -- "$text"
+  exec "$PREFIX/bin/opencode" run -s "$sid" "${MODEL[@]}" -- "$text"
 else
-  exec "$PREFIX/bin/opencode" run -m "$MODEL" -- "$text"
+  exec "$PREFIX/bin/opencode" run "${MODEL[@]}" -- "$text"
 fi

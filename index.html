@@ -160,6 +160,18 @@
   .what .link-url:active { color: var(--text); }
   .what { white-space: pre-wrap; overflow-wrap: anywhere; }
 
+  .approvals { flex: 0 1 auto; max-height: 45%; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+  .approvals:empty { display: none; }
+  .approval { flex: 0 0 auto; background: #241d0e; border: 1px solid #6b5420; border-radius: 14px; padding: 10px 12px; }
+  .approval-title { font-weight: 650; color: #e0b45a; }
+  .approval pre {
+    margin: 6px 0 10px;
+    font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .approval-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
   .dock { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; }
   .minibar {
     display: grid;
@@ -313,7 +325,7 @@
 <body>
 <main>
   <header>
-    <h1>my <span>voiceCode</span><span class="ver">v34</span></h1>
+    <h1>my <span>voiceCode</span><span id="version" class="ver"></span></h1>
     <div class="head-actions">
       <div id="status" class="status">Ready</div>
       <button id="clear" class="clear" type="button" aria-label="Clear transcript" title="Clear transcript">Clear</button>
@@ -324,6 +336,8 @@
   <section id="transcript" class="transcript" aria-live="polite">
     <p class="hint">Tap Call, allow the microphone, then talk. Ask it to open Google Maps, or ask OpenCode about your project and past chats. It can’t edit code unless you ask it to.</p>
   </section>
+
+  <section id="approvals" class="approvals" aria-live="assertive"></section>
 
   <div class="dock">
     <div id="controls" class="minibar">
@@ -348,6 +362,7 @@
 
   <pre id="debug" class="debug"></pre>
 </main>
-<script src="/app.js?v=34"></script>
+<!-- The one place the version is set. The header and service worker read it from here. -->
+<script src="/app.js?v=35"></script>
 </body>
 </html>

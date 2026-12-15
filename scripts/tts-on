@@ -1,3 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/bash
 rm -f "$HOME/.config/opencode/tts-off"
 echo "Spoken replies: ON"
+if [ ! -f "$HOME/.config/opencode/plugins/tts.ts" ]; then
+  echo "The plugin is not installed yet. In the my_voiceCode folder, run: ./install.sh --tts"
+fi
