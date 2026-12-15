@@ -8,6 +8,8 @@
   const OUT_RATE = 24000
   const TARGET_REFRESH_MS = 30000
   const ASK_ANSWER_MS = 15000
+  const OPEN_WAIT_MS = 2500
+  const OPEN_BLOCKED = "Android did not let Termux open another app. In Android Settings, open Apps → Termux → Appear on top, turn it on, then try again."
 
   const VERSION = new URL(document.currentScript.src).searchParams.get("v")
   document.getElementById("version").textContent = "v" + VERSION
@@ -30,6 +32,8 @@
   const beepBtn = document.getElementById("beep")
   const clearBtn = document.getElementById("clear")
   const approvalsEl = document.getElementById("approvals")
+  const viewerEl = document.getElementById("viewer")
+  let viewerFrame = null
   const approvals = new Map() // cards on screen, by permission request id
   const targetEl = document.getElementById("target")
   const volEl = document.getElementById("vol")
@@ -182,11 +186,76 @@
     link.target = "_blank"
     link.rel = "noopener noreferrer"
     link.textContent = label
+    const filePath = viewerPath(url)
+    if (filePath) {
+      link.addEventListener("click", (event) => {
+        event.preventDefault()
+        openViewer(filePath)
+      })
+    }
     return link
   }
 
-  function fileViewUrl(filePath) {
-    return "/view?path=" + encodeURIComponent(filePath)
+  // Files open inside the app. A separate window is not reliably paired:
+  // Samsung Internet opens it as if another app had asked for the page, and
+  // the pairing cookie is deliberately not sent then.
+  // The file a link to this app's own viewer points at. Gemini makes such links.
+  function viewerPath(url) {
+    try {
+      const { hostname, port, pathname, searchParams } = new URL(url)
+      const local = hostname === "127.0.0.1" || hostname === "localhost"
+      return local && port === location.port && pathname === "/view" ? searchParams.get("path") : null
+    } catch {
+      return null
+    }
+  }
+
+  function openViewer(filePath) {
+    // A new frame each time, and replaced pages inside it, add nothing to the
+    // history. The one entry added here makes Back close the viewer.
+    viewerFrame?.remove()
+    const frame = document.createElement("iframe")
+    viewerFrame = frame
+    frame.title = "File"
+    frame.src = "/view?path=" + encodeURIComponent(filePath)
+    frame.addEventListener("load", () => {
+      frame.contentDocument?.addEventListener("click", (event) => {
+        const link = event.target.closest("a[href]")
+        if (!link) return
+        event.preventDefault()
+        const target = new URL(link.href)
+        if (target.pathname !== "/open-file") return frame.contentWindow.location.replace(link.href)
+        openInApp(target.searchParams.get("path")).catch((error) => {
+          viewerEl.close() // the message is shown behind it
+          showError(error.message || String(error))
+        })
+      })
+    })
+    viewerEl.appendChild(frame)
+    if (viewerEl.open) return
+    viewerEl.showModal()
+    window.history.pushState({ viewer: true }, "")
+  }
+
+  function makeFileViewButton(filePath) {
+    const button = document.createElement("button")
+    button.type = "button"
+    button.className = "inline-link file-link"
+    button.textContent = "View file"
+    button.addEventListener("click", () => openViewer(filePath))
+    return button
+  }
+
+  // Android silently ignores Termux when it opens something over another app
+  // without permission, so check that this app really went to the background.
+  async function openInApp(filePath) {
+    const visible = document.visibilityState === "visible"
+    const data = await bridge("/open-file", { path: filePath })
+    for (let waited = 0; visible && document.visibilityState === "visible"; waited += 100) {
+      if (waited >= OPEN_WAIT_MS) throw new Error(OPEN_BLOCKED)
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    return data.message || "Opened " + filePath + "."
   }
 
   function makeFileOpenButton(filePath) {
@@ -199,7 +268,8 @@
       button.disabled = true
       button.textContent = "Opening…"
       try {
-        await bridge("/open-file", { path: filePath })
+        const message = await openInApp(filePath)
+        if (/From there/.test(message)) addToolLine(message)
         button.textContent = "Opened"
         setTimeout(() => {
           if (!button.isConnected) return
@@ -250,7 +320,7 @@
         el.appendChild(document.createTextNode(filePath + trailing))
         const block = document.createElement("span")
         block.className = "link-block file-actions"
-        block.appendChild(makeLink("inline-link file-link", fileViewUrl(filePath), "View file"))
+        block.appendChild(makeFileViewButton(filePath))
         block.appendChild(makeFileOpenButton(filePath))
         el.appendChild(block)
       }
@@ -508,6 +578,11 @@
         if (!/^https?:\/\//i.test(url)) return { id, name, response: { error: "Only http(s) URLs are allowed" } }
         addToolLine("Open: " + url, url)
         dbg("open_url: " + url.slice(0, 140))
+        const viewed = viewerPath(url)
+        if (viewed) {
+          openViewer(viewed)
+          return { id, name, response: { result: "Opened " + viewed + " in the app." } }
+        }
         let opened = false
         let detail = ""
         try {
@@ -558,14 +633,7 @@
         addToolLine("File: " + filePath)
         dbg("open_file: " + filePath.slice(0, 140))
         try {
-          const data = await bridge("/open-file", { path: filePath })
-          return {
-            id,
-            name,
-            response: {
-              result: data.message || "Opened " + filePath + " in the default app.",
-            },
-          }
+          return { id, name, response: { result: await openInApp(filePath) } }
         } catch (error) {
           dbg("open_file error " + (error.message || error))
           return { id, name, response: { error: error.message || String(error) } }
@@ -734,6 +802,7 @@
       approvalsEl.appendChild(el)
       approvals.set(item.id, { job: job.job, el })
     }
+    if (isNew && viewerEl.open) viewerEl.close() // it would cover the request
     return isNew
   }
 
@@ -1349,6 +1418,16 @@
     applyMute()
     if (ready) setIdleStatus()
   }
+
+  document.getElementById("viewer-close").addEventListener("click", () => viewerEl.close())
+  viewerEl.addEventListener("close", () => {
+    viewerFrame?.remove()
+    viewerFrame = null
+    if (window.history.state?.viewer) window.history.back()
+  })
+  window.addEventListener("popstate", () => {
+    if (viewerEl.open && !window.history.state?.viewer) viewerEl.close()
+  })
 
   callBtn.addEventListener("click", () => {
     // While paused or reconnecting, Call resumes the same call.
