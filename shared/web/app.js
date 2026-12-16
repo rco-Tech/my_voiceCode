@@ -1,4 +1,4 @@
-/* Gemini Live voice client for OpenCode on Termux.
+/* Gemini Live voice client for OpenCode (Android and Windows).
    Mints an ephemeral session via the local server, then talks to Google directly. */
 (() => {
   "use strict"
@@ -41,6 +41,29 @@
   let volPct = 50
   const STORAGE_KEY = "gl-transcript-v1"
   const HINT_TEXT = "Tap Call, allow the microphone, then talk. Ask it to open Google Maps, or ask OpenCode about your project and past chats. It can’t edit code unless you ask it to."
+  const WINDOWS_HINT_TEXT = "Click Call, allow the microphone, then talk. Ask it to open Google Maps, or ask OpenCode about your project and past chats. It can’t edit code unless you ask it to."
+  let hintText = HINT_TEXT
+  let platform = "android"
+  let isWindows = false
+  try {
+    const savedPlatform = localStorage.getItem("voice-platform")
+    if (savedPlatform) platform = savedPlatform
+    else if (/Windows/i.test(navigator.userAgent || "")) platform = "windows"
+  } catch {}
+  isWindows = platform === "windows"
+  const platformReady = fetch("/health")
+    .then((response) => (response.ok ? response.json() : {}))
+    .then((info) => {
+      if (info.platform) platform = String(info.platform)
+      isWindows = platform === "windows"
+      try { localStorage.setItem("voice-platform", platform) } catch {}
+      if (isWindows) {
+        hintText = WINDOWS_HINT_TEXT
+        const hint = transcriptEl.querySelector(".hint")
+        if (hint) hint.textContent = WINDOWS_HINT_TEXT
+      }
+    })
+    .catch(() => {})
   let restoring = false
   let saveTimer = null
   let clearArmed = false
@@ -177,7 +200,7 @@
     return what
   }
 
-  const URL_RE = /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<>()]+)|(~\/[A-Za-z0-9._@%+~-]+(?:\/[A-Za-z0-9._@%+~-]+)*)|((?<![\w:/=])\/(?:[A-Za-z0-9._@%+~-]+\/)*[A-Za-z0-9._@%+~-]+)|((?<![\w:/=~.-])(?:[A-Za-z0-9._@%+~-]+\/)+[A-Za-z0-9._@%+~-]+\.[A-Za-z][A-Za-z0-9]{0,9})/g
+  const URL_RE = /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<>()]+)|`((?:[A-Za-z]:[\\/]|~?\/|[A-Za-z0-9._@%+~-]+[\\/])[^`\r\n]*)`|(~\/[A-Za-z0-9._@%+~-]+(?:\/[A-Za-z0-9._@%+~-]+)*)|((?<![\w:/=])\/(?:[A-Za-z0-9._@%+~-]+\/)*[A-Za-z0-9._@%+~-]+)|((?<![\w:/=~.-])(?:[A-Za-z0-9._@%+~-]+\/)+[A-Za-z0-9._@%+~-]+\.[A-Za-z][A-Za-z0-9]{0,9})|((?<![A-Za-z0-9])[A-Za-z]:[\\/](?:[A-Za-z0-9._@%+~-]+[\\/])*[A-Za-z0-9._@%+~-]+)|((?<![\w:/=~.-])(?:[A-Za-z0-9._@%+~-]+[\\/])+[A-Za-z0-9._@%+~-]+\.[A-Za-z][A-Za-z0-9]{0,9})/g
 
   function makeLink(className, url, label) {
     const link = document.createElement("a")
@@ -248,12 +271,16 @@
 
   // Android silently ignores Termux when it opens something over another app
   // without permission, so check that this app really went to the background.
+  // Windows has no such check: the bridge opens the file directly.
   async function openInApp(filePath) {
+    await platformReady
     const visible = document.visibilityState === "visible"
     const data = await bridge("/open-file", { path: filePath })
-    for (let waited = 0; visible && document.visibilityState === "visible"; waited += 100) {
-      if (waited >= OPEN_WAIT_MS) throw new Error(OPEN_BLOCKED)
-      await new Promise((resolve) => setTimeout(resolve, 100))
+    if (!isWindows) {
+      for (let waited = 0; visible && document.visibilityState === "visible"; waited += 100) {
+        if (waited >= OPEN_WAIT_MS) throw new Error(OPEN_BLOCKED)
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
     }
     return data.message || "Opened " + filePath + "."
   }
@@ -309,13 +336,16 @@
         el.appendChild(makeLink("inline-link", url, url))
         if (trailing) el.appendChild(document.createTextNode(trailing))
       } else {
-        const rawPath = match[4] ?? match[5] ?? match[6] ?? ""
+        const backticked = match[4] !== undefined
+        const rawPath = match[4] ?? match[5] ?? match[6] ?? match[7] ?? match[8] ?? match[9] ?? ""
         let filePath = rawPath
         let trailing = ""
-        const punctuation = filePath.match(/[.,;:!?]+$/)
-        if (punctuation) {
-          trailing = punctuation[0]
-          filePath = filePath.slice(0, -trailing.length)
+        if (!backticked) {
+          const punctuation = filePath.match(/[.,;:!?]+$/)
+          if (punctuation) {
+            trailing = punctuation[0]
+            filePath = filePath.slice(0, -trailing.length)
+          }
         }
         el.appendChild(document.createTextNode(filePath + trailing))
         const block = document.createElement("span")
@@ -363,7 +393,7 @@
   function showHint() {
     const hint = document.createElement("p")
     hint.className = "hint"
-    hint.textContent = HINT_TEXT
+    hint.textContent = hintText
     transcriptEl.appendChild(hint)
   }
 
@@ -516,6 +546,8 @@
     const id = call.id
     const name = call.name
     const args = call.args || {}
+    await platformReady
+    const verb = isWindows ? "click" : "tap"
     try {
       if (name === "ask_opencode") {
         const request = String(args.request || "").trim()
@@ -567,8 +599,8 @@
           name,
           response: {
             result: opened
-              ? (detail || "Sent the route to " + destination) + ". If Maps shows a preview instead of navigation, tap Start. If it did not open, tap the Maps link in the transcript."
-              : "I could not open Maps automatically (" + detail + "). Tell the user to tap the Maps link in the transcript.",
+              ? (detail || "Sent the route to " + destination) + ". If Maps shows a preview instead of navigation, " + verb + " Start. If it did not open, " + verb + " the Maps link in the transcript."
+              : "I could not open Maps automatically (" + detail + "). Tell the user to " + verb + " the Maps link in the transcript.",
           },
         }
       }
@@ -585,20 +617,8 @@
         }
         let opened = false
         let detail = ""
-        try {
-          // With "noopener" window.open always returns null, which hid a
-          // successful open and made the bridge open the link again.
-          const popup = window.open("about:blank", "_blank")
-          if (popup) {
-            popup.opener = null
-            popup.location.href = url
-            opened = true
-            dbg("popup opened")
-          }
-        } catch (error) {
-          dbg("popup blocked " + (error.message || error))
-        }
-        if (!opened) {
+        if (isWindows) {
+          // Windows opens links through the bridge in the default browser.
           try {
             const data = await bridge("/open-url", { url })
             opened = true
@@ -607,22 +627,49 @@
             detail = error.message || String(error)
             dbg("open_url error " + detail)
           }
-        }
-        if (!opened && routeWindow && !routeWindow.closed) {
+        } else {
           try {
-            routeWindow.location.href = url
-            opened = true
+            // With "noopener" window.open always returns null, which hid a
+            // successful open and made the bridge open the link again.
+            const popup = window.open("about:blank", "_blank")
+            if (popup) {
+              popup.opener = null
+              popup.location.href = url
+              opened = true
+              dbg("popup opened")
+            }
           } catch (error) {
-            dbg("helper navigation failed " + (error.message || error))
+            dbg("popup blocked " + (error.message || error))
+          }
+          if (!opened) {
+            try {
+              const data = await bridge("/open-url", { url })
+              opened = true
+              detail = data.message || ""
+            } catch (error) {
+              detail = error.message || String(error)
+              dbg("open_url error " + detail)
+            }
+          }
+          if (!opened && routeWindow && !routeWindow.closed) {
+            try {
+              routeWindow.location.href = url
+              opened = true
+            } catch (error) {
+              dbg("helper navigation failed " + (error.message || error))
+            }
           }
         }
+        const success = isWindows
+          ? (detail || ("Opened " + url + " in the default browser.")) + " If it did not open, click the link in the transcript."
+          : "Opened " + url + " in Chrome. If it did not appear in the browser pane, tap the link in the transcript."
         return {
           id,
           name,
           response: {
             result: opened
-              ? "Opened " + url + " in Chrome. If it did not appear in the browser pane, tap the link in the transcript."
-              : "I could not open it automatically (" + detail + "). Tell the user to tap the link in the transcript.",
+              ? success
+              : "I could not open it automatically (" + detail + "). Tell the user to " + verb + " the link in the transcript.",
           },
         }
       }
@@ -734,7 +781,7 @@
         result: "OpenCode is still working on this. Its result will arrive later as a message.",
         pending: true,
       }), ASK_ANSWER_MS)
-      const approval = "OpenCode needs the user's approval before it can continue. Ask them to check the request on the screen and tap Allow or Reject."
+      const approval = "OpenCode needs the user's approval before it can continue. Ask them to check the request on the screen and " + (isWindows ? "click" : "tap") + " Allow or Reject."
       void followJob(job, () => {
         if (!answer({ result: approval, pending: true }) && inCall()) tellGemini(approval)
       }).then((outcome) => {
@@ -1142,6 +1189,7 @@
   })
 
   function openHelperTab() {
+    if (isWindows) return // the helper would only cover the app
     if (routeWindow && !routeWindow.closed) return
     try {
       const opened = window.open("about:blank", "voiceRoute")
@@ -1158,6 +1206,7 @@
   }
 
   async function startCall({ resume = false } = {}) {
+    await platformReady
     if (active) return
     // Every attempt gets its own id. Anything that finishes after the call
     // ended or was replaced sees a different id and must not touch the app.
@@ -1302,14 +1351,14 @@
           reconnect(0)
         } else if (event.code === 1000 && !leaving) {
           endCall()
-          showError("Gemini ended the call. Tap Call to start again.")
+          showError("Gemini ended the call. " + (isWindows ? "Click" : "Tap") + " Call to start again.")
         } else if (reconnectAttempts < 5) {
           reconnectAttempts++
           showError("Connection lost — reconnecting…")
           reconnect(1500)
         } else {
           endCall()
-          showError("Call disconnected (" + event.code + "). Tap Call to retry.")
+          showError("Call disconnected (" + event.code + "). " + (isWindows ? "Click" : "Tap") + " Call to retry.")
         }
       }
     } catch (error) {
@@ -1318,7 +1367,7 @@
       const message = error && error.message ? error.message : String(error)
       if (error && error.name === "NotAllowedError") {
         releaseCall()
-        showError("Microphone paused — tap the page or Call to resume.")
+        showError("Microphone paused — " + (isWindows ? "click" : "tap") + " the page or Call to resume.")
         setStatus("Paused", "")
         callBtn.disabled = false
         callBtn.textContent = "📞 Call"
@@ -1328,7 +1377,7 @@
       endCall(false)
       showError(
         /failed to fetch|networkerror/i.test(message)
-          ? "Can’t reach the voice server. In Termux, run: voice-web"
+          ? (isWindows ? "Can’t reach the voice server. Start the bridge and try again." : "Can’t reach the voice server. In Termux, run: voice-web")
           : message,
       )
       setStatus("Error", "error")
@@ -1509,11 +1558,14 @@
 
   async function loadTarget() {
     if (!targetEl) return
+    await platformReady
     try {
       const res = await fetch("/target")
       if (res.status === 401) {
         target = null
-        targetEl.textContent = "Not paired — in Termux, run: voice-web"
+        targetEl.textContent = isWindows
+          ? "Not paired — start the bridge again and open its pairing link"
+          : "Not paired — in Termux, run: voice-web"
         return
       }
       if (!res.ok) throw new Error("HTTP " + res.status)
@@ -1523,7 +1575,7 @@
         targetEl.textContent = "Target: no session — open OpenCode first"
         return
       }
-      const dir = String(info.directory || "").split("/").filter(Boolean).pop() || "session"
+      const dir = String(info.directory || "").split(/[\\/]+/).filter(Boolean).pop() || "session"
       const normName = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, "")
       const parts = [dir, "agent " + info.agent]
       if (info.title && normName(info.title) !== normName(dir)) parts.push(info.title)

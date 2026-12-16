@@ -10,8 +10,12 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -20,10 +24,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Check syntax
+      - name: Check Python syntax
+        run: python -m py_compile shared/bridge/server.py shared/bridge/runner.py platforms/android/bridge_platform.py platforms/windows/bridge_platform.py
+      - name: Check JavaScript syntax
         run: |
-          python -m py_compile shared/bridge/server.py
-          for file in shared/web/*.js; do node --check "$file"; done
+          node --check shared/web/app.js
+          node --check shared/web/mic-worklet.js
+          node --check shared/web/sw.js
+      - name: Check shell syntax
+        if: runner.os == 'Linux'
+        run: |
           for file in install.sh platforms/android/install.sh platforms/android/scripts/*; do bash -n "$file"; done
       - name: Bridge tests
         run: python -m unittest discover -s tests
