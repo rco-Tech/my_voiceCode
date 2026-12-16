@@ -365,6 +365,22 @@
     })
     const closeBtn = overlay.querySelector("#ext-close")
     if (closeBtn) closeBtn.addEventListener("click", () => overlay.remove())
+    else {
+      // While the pairing panel is open, watch for another tab being paired
+      // (for example by the Start-menu app), then connect automatically.
+      const timer = setInterval(async () => {
+        if (!document.getElementById("ext-setup")) {
+          clearInterval(timer)
+          return
+        }
+        const detected = await detectCookieToken()
+        if (!detected) return
+        clearInterval(timer)
+        state.token = detected
+        try { await chrome.storage.local.set({ bridgeUrl: state.baseUrl, bridgeToken: detected }) } catch {}
+        location.reload()
+      }, 1500)
+    }
     setTimeout(() => input.focus(), 50)
     return overlay
   }
