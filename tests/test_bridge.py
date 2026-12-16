@@ -50,6 +50,12 @@ class BridgeTest(unittest.TestCase):
         self.voice_models = []
         self.voice_session_requests = []
         self.voice_session_response = None
+        self.prompt_timeouts = 0
+        self.prompt_bodies = []
+        self.echo_prompt_id = False
+        self.queue_prompt_on_timeout = False
+        self.deliver_inbox_on_wait = False
+        self.inbox = []
         self.platform = bridge.load_platform("android")
         self.platform.configure(self.home)
         for patch in (
@@ -77,6 +83,10 @@ class BridgeTest(unittest.TestCase):
         if command[:2] == ["opencode", "api"]:
             path = command[3]
             if path.endswith("/wait"):
+                if self.deliver_inbox_on_wait and self.inbox:
+                    prompt_id = self.inbox[0]["id"]
+                    self.inbox = []
+                    self.context = [{"id": prompt_id, "type": "user"}, assistant("done")]
                 if self.working and not self.working.wait(timeout=5):
                     raise subprocess.TimeoutExpired(command, timeout)
             elif path == "/api/experimental/voice/models":
@@ -96,7 +106,22 @@ class BridgeTest(unittest.TestCase):
                 rows = self.sessions if self.listed_sessions is None else self.listed_sessions
                 data = [{"agent": self.agent, **row} for row in rows]
             elif path.endswith("/prompt"):
-                data = {"id": "msg_new"}
+                try:
+                    body = json.loads(command[command.index("--data") + 1])
+                except Exception:
+                    body = {}
+                self.prompt_bodies.append(body)
+                if self.prompt_timeouts > 0:
+                    self.prompt_timeouts -= 1
+                    if self.queue_prompt_on_timeout:
+                        self.inbox = [{"id": body.get("id") or "msg_new"}]
+                    raise subprocess.TimeoutExpired(command, timeout)
+                prompt_id = (body.get("id") if self.echo_prompt_id else None) or "msg_new"
+                if self.echo_prompt_id:
+                    self.context = [{"id": prompt_id, "type": "user"}, assistant("done")]
+                data = {"id": prompt_id}
+            elif path.endswith("/inbox"):
+                data = self.inbox
             elif path.endswith("/context"):
                 data = self.context
             elif "type=agent-switched" in path:
@@ -445,6 +470,28 @@ class BridgeTest(unittest.TestCase):
         data = self.ask()[1]
         self.assertEqual((data["state"], data["text"]), ("failed", None))
         self.assertNotIn("OLD ANSWER", data["error"])
+
+    def test_a_timed_out_prompt_is_retried_with_the_same_id(self):
+        self.prompt_timeouts = 1
+        self.echo_prompt_id = True
+        with mock.patch.object(bridge, "ASK_SUBMIT_RETRY", 0.01):
+            status, data = self.ask()
+        self.assertEqual((status, data["state"], data["text"]), (200, "done", "done"))
+        self.assertEqual(len(self.prompt_bodies), 2)
+        ids = [body.get("id") for body in self.prompt_bodies]
+        self.assertEqual(ids[0], ids[1])
+        self.assertTrue(ids[0].startswith("msg_"))
+
+    def test_a_prompt_that_timed_out_after_queuing_is_still_followed(self):
+        self.prompt_timeouts = 1
+        self.queue_prompt_on_timeout = True
+        self.echo_prompt_id = True
+        self.deliver_inbox_on_wait = True
+        with mock.patch.object(bridge, "ASK_SUBMIT_RETRY", 0.01):
+            status, data = self.ask()
+        self.assertEqual((status, data["state"], data["text"]), (200, "done", "done"))
+        self.assertEqual(len(self.prompt_bodies), 1)  # no duplicate prompt
+        self.assertEqual(self.inbox, [])
 
     # Opening folders
 
