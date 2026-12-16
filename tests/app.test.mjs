@@ -151,7 +151,14 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android" } = {}) 
   env.openMics = () => env.streams.filter((stream) => stream.track.live).length
   env.openSockets = () => env.sockets.filter((socket) => socket.readyState === 1).length
   env.socket = () => env.sockets.at(-1)
-  env.call = async () => { el("call").click(); await sleep(40) }
+  env.call = async () => {
+    el("call").click()
+    for (let i = 0; i < 100; i++) {
+      await sleep(10)
+      const status = el("status").textContent
+      if (status === "Listening" || status === "Muted" || status === "Error" || status === "Paused") return
+    }
+  }
   env.document = document
   env.lookups = () => app_requests(env, "/target")
   env.close = () => window.fire("pagehide")
