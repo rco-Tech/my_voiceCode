@@ -122,6 +122,11 @@
 
 
   let ws = null
+  let peer = null
+  let dataChannel = null
+  let remoteSource = null
+  let liveEngine = "gemini" // "gemini" (WebSocket) or "gpt-live" (WebRTC)
+  let modelWho = "Gemini"
   let micStream = null
   let micCtx = null
   let micSource = null
@@ -160,7 +165,17 @@
   // The session and agent shown in the header. Prompts go only to this target.
   let target = null
   let targetLookup = null
-  let history = [] // turns to give a new Gemini session before the user speaks
+  let history = [] // turns to give a new session before the user speaks
+  // GPT-Live (WebRTC + client delegation) state.
+  let gptEventSeq = 0
+  let gptLastInputEnd = null
+  let gptLastOutputEnd = null
+  let gptInputBuffer = ""
+  let gptLastUserText = ""
+  let gptLateResults = []
+  let gptSpeakTimer = null
+  let gptSessionClosed = false
+  let gptClosing = false
 
   const HELPER_HTML =
     "<!doctype html><meta charset='utf-8'>" +
@@ -208,7 +223,7 @@
     line.className = "line " + role
     const who = document.createElement("div")
     who.className = "who"
-    who.textContent = role === "user" ? "You" : role === "tool" ? "Tool" : "Gemini"
+    who.textContent = role === "user" ? "You" : role === "tool" ? "Tool" : modelWho
     const what = document.createElement("div")
     what.className = "what"
     line.appendChild(who)
@@ -414,6 +429,17 @@
     scheduleSave()
   }
 
+  function finishRole(role) {
+    if (role === "user") {
+      liveUser = null
+      liveUserRaw = ""
+    } else {
+      liveModel = null
+      liveModelRaw = ""
+    }
+    scheduleSave()
+  }
+
   function finishTurn() {
     liveUser = null
     liveModel = null
@@ -574,7 +600,7 @@
     return data
   }
 
-  async function handleToolCall(call, live) {
+  async function handleToolCall(call, live, report = tellModel) {
     const id = call.id
     const name = call.name
     const args = call.args || {}
@@ -595,7 +621,7 @@
         } finally {
           if (live()) setIdleStatus()
         }
-        return { id, name, response: await followInCall(job, request) }
+        return { id, name, response: await followInCall(job, request, report) }
       }
 
       if (name === "open_maps") {
@@ -802,6 +828,186 @@
     sendLateResults()
   }
 
+  function gptEventId(prefix) {
+    gptEventSeq += 1
+    return prefix + "_" + Date.now().toString(36) + "_" + gptEventSeq
+  }
+
+  function gptSend(message) {
+    if (!dataChannel || dataChannel.readyState !== "open") return false
+    try {
+      dataChannel.send(JSON.stringify(message))
+      return true
+    } catch (error) {
+      dbg("gpt send failed " + (error.message || error))
+      return false
+    }
+  }
+
+  function gptAppend(kind, content, delegationId = null) {
+    const text = String(content || "")
+    return gptSend({
+      type: "session." + kind + ".append",
+      event_id: gptEventId(kind),
+      delegation_id: delegationId || null,
+      content: text.length > 1800 ? text.slice(0, 1790) + "…" : text,
+    })
+  }
+
+  function gptCommentary(text, delegationId = null) {
+    if (!ready) return false
+    return gptAppend("commentary", text, delegationId)
+  }
+
+  // Sends a message to whichever voice model is active. GPT-Live receives
+  // results as commentary updates; Gemini receives realtimeInput text.
+  function tellModel(text, delegationId = null) {
+    if (liveEngine === "gpt-live") {
+      if (gptCommentary(text, delegationId)) return
+      if (wantCall) gptLateResults.push({ text, delegationId: null })
+      return
+    }
+    tellGemini(text)
+  }
+
+  function flushGptLateResults() {
+    if (!ready || liveEngine !== "gpt-live") return
+    while (gptLateResults.length) {
+      const item = gptLateResults.shift()
+      // Updates queued during an earlier connection have no valid delegation
+      // id in a replacement session, so send them as session-wide context.
+      gptCommentary(item.text, null)
+    }
+  }
+
+  function cleanSpoken(text) {
+    return String(text || "").replace(/\s+/g, " ").trim()
+  }
+
+  function stripSpokenEnd(text) {
+    return cleanSpoken(text).replace(/^["'`]+|["'`]+$/g, "").replace(/[.!?]+$/g, "").trim()
+  }
+
+  function spokenUrl(text) {
+    const raw = cleanSpoken(text)
+    const explicit = raw.match(/https?:\/\/[^\s<>"']+/i)
+    if (explicit) return explicit[0].replace(/[.,;:!?)]+$/g, "")
+    const match = raw.match(
+      /\b(?:www\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\s*(?:\.|dot)\s*[a-z0-9][a-z0-9-]{0,62}){1,4}(?:\s*(?:\/|slash)\s*[^\s]+)?\b/i,
+    )
+    if (!match) return ""
+    let candidate = match[0]
+      .replace(/\s+dot\s+/gi, ".")
+      .replace(/\s*\.\s*/g, ".")
+      .replace(/\s+slash\s+/gi, "/")
+      .replace(/\s+/g, "")
+      .toLowerCase()
+      .replace(/[.,;:!?)]+$/g, "")
+    const host = candidate.split("/")[0]
+    const tld = host.split(".").pop() || ""
+    if (!/^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/\S*)?$/.test(candidate)) return ""
+    if (!/^[a-z]{2,}$/.test(tld) && tld !== "ai" && tld !== "io") return ""
+    return candidate.startsWith("http") ? candidate : "https://" + candidate
+  }
+
+  // Chooses the local tool for a GPT-Live client delegation. GPT-Live decides
+  // when backend help is needed; the app maps the spoken request onto one of
+  // its existing tools (or asks OpenCode by default).
+  function routeGptRequest(text) {
+    const raw = cleanSpoken(text)
+    const lower = raw.toLowerCase()
+    const hasBrowser = Boolean(EXT && EXT.browserControl)
+    const projectRelated =
+      /\b(?:opencode|project|repo|repository|codebase|code|file|folder|directory|session|chat|conversation|test|tests|commit|git|branch|bug|function|class|script|build|compile|refactor|open\s+file)\b/i.test(
+        lower,
+      )
+
+    if (hasBrowser) {
+      if (/\b(?:list|show|what|which)\b[^.]*\btabs?\b/.test(lower) || /\bwhat(?:'s| is| are)?\s+open\s+in\s+(?:my\s+)?browser\b/.test(lower)) {
+        return { name: "browser", args: { action: "list" } }
+      }
+      const closeTitled = lower.match(/^close\s+(?:the\s+)?tab\s+(?:called|titled|named|with\s+title)?\s*(.+)$/)
+        || lower.match(/^close\s+(.+?)\s+tab$/)
+      if (closeTitled && closeTitled[1].trim() && !/^(?:this|the|current|a|new)$/.test(closeTitled[1].trim())) {
+        return { name: "browser", args: { action: "close", query: stripSpokenEnd(closeTitled[1]) } }
+      }
+      if (/^close\s+(?:this\s+|the\s+|current\s+|a\s+)?(?:new\s+)?tab\b/.test(lower)) {
+        return { name: "browser", args: { action: "close" } }
+      }
+      if (/^reload\b|^refresh\b|\b(?:reload|refresh)\s+(?:this\s+|the\s+|current\s+)?(?:tab|page)\b/.test(lower)) {
+        return { name: "browser", args: { action: "reload" } }
+      }
+      if (/\b(?:go|navigate)\s+back\b|\bback\s+(?:one\s+)?(?:page|tab)\b/.test(lower)) {
+        return { name: "browser", args: { action: "back" } }
+      }
+      if (/\b(?:go|navigate)\s+forward\b|\bforward\s+(?:one\s+)?(?:page|tab)\b/.test(lower)) {
+        return { name: "browser", args: { action: "forward" } }
+      }
+      const switchMatch =
+        lower.match(/^switch\s+to\s+(?:the\s+)?(?:tab\s+)?(?:called|titled|named)?\s*(.+)$/)
+        || lower.match(/^(?:go|click)\s+to\s+(?:the\s+)?(.+?)\s+tab$/)
+      if (switchMatch && switchMatch[1].trim()) {
+        const query = stripSpokenEnd(switchMatch[1].replace(/\s+tab$/i, ""))
+        if (query) return { name: "browser", args: { action: "switch", query } }
+      }
+      const searchMatch =
+        lower.match(/^(?:search|google|look\s+up)\s+(?:the\s+web\s+|online\s+|for\s+|the\s+)?(.+)$/)
+        || lower.match(/^search\s+for\s+(.+)$/)
+      if (searchMatch && searchMatch[1].trim() && !/\b(?:maps?|directions?|navigate|navigation|route)\b/.test(lower) && !projectRelated) {
+        return { name: "browser", args: { action: "search", query: stripSpokenEnd(searchMatch[1]) } }
+      }
+    }
+
+    const mapIntent =
+      /\b(?:google\s+maps|maps?|directions?|navigate|navigation|route)\b/i.test(lower)
+      || /\b(?:take|drive|bring|walk|get)\s+me\s+to\b/i.test(lower)
+      || /\bhow\s+(?:do|can)\s+i\s+get\s+to\b/i.test(lower)
+      || /\b(?:drive|walk)\s+to\b/i.test(lower)
+    if (mapIntent) {
+      const mapPatterns = [
+        /\b(?:directions?|route|navigate|navigation|drive|walk|get(?:ting)?|take\s+me|bring\s+me)\s+(?:to|toward|towards)\s+(.+)$/i,
+        /\bhow\s+(?:do|can)\s+i\s+get\s+to\s+(.+)$/i,
+        /\b(?:open\s+)?(?:google\s+)?maps\b.*?\b(?:directions?\s+to|route\s+to|to|for)\s+(.+)$/i,
+        /\b(?:open\s+)?(?:google\s+)?maps\b\s+(.+)$/i,
+      ]
+      let destination = ""
+      for (const pattern of mapPatterns) {
+        const match = raw.match(pattern)
+        if (match && match[1]) {
+          destination = stripSpokenEnd(match[1].replace(/\bplease$/i, ""))
+          if (destination) break
+        }
+      }
+      return { name: "open_maps", args: { destination } }
+    }
+
+    const explicitFile =
+      raw.match(/\bopen\s+(?:the\s+)?(?:file|folder|directory|path)\s+(.+)$/i)
+      || raw.match(/\bopen\s+`([^`]+)`/i)
+    if (explicitFile && explicitFile[1]) {
+      return { name: "open_file", args: { path: stripSpokenEnd(explicitFile[1]) } }
+    }
+    const nativePath = raw.match(/(?:[A-Za-z]:[\\/][^\s,;]+|~[\\/][^\s,;]+)/)
+    if (nativePath && /\bopen\b/i.test(lower)) {
+      return { name: "open_file", args: { path: stripSpokenEnd(nativePath[0]) } }
+    }
+
+    if (/\b(?:open|visit|browse|go\s+to|load|show)\b/i.test(lower)) {
+      const url = spokenUrl(raw)
+      if (url) return { name: "open_url", args: { url } }
+    }
+
+    if (!projectRelated) {
+      const appMatch = raw.match(/^(?:please\s+)?(?:open|launch|start)\s+(?:the\s+)?(?:app\s+)?(.+?)(?:\s+app)?$/i)
+      if (appMatch && appMatch[1] && !/\b(?:tab|page|website|site|link)\b/i.test(appMatch[1])) {
+        const app = stripSpokenEnd(appMatch[1])
+        if (app) return { name: "open_app", args: { app } }
+      }
+    }
+
+    return { name: "ask_opencode", args: { request: raw } }
+  }
+
   // Follows a task until OpenCode is done, whether or not a call is running.
   async function followJob(job, onApproval) {
     let failures = 0
@@ -832,9 +1038,9 @@
     return { result: job.text }
   }
 
-  // Answers Gemini's tool call with the reply if it comes quickly. Otherwise
-  // lets the conversation carry on and reports back when there is news.
-  function followInCall(job, request) {
+  // Answers a tool call with the reply if it comes quickly. Otherwise lets the
+  // conversation carry on and reports back when there is news.
+  function followInCall(job, request, report = tellModel) {
     const startedIn = conversation
     const inCall = () => wantCall && startedIn === conversation
     return new Promise((resolve) => {
@@ -852,10 +1058,10 @@
       }), ASK_ANSWER_MS)
       const approval = "OpenCode needs the user's approval before it can continue. Ask them to check the request on the screen and " + (isWindows ? "click" : "tap") + " Allow or Reject."
       void followJob(job, () => {
-        if (!answer({ result: approval, pending: true }) && inCall()) tellGemini(approval)
+        if (!answer({ result: approval, pending: true }) && inCall()) report(approval)
       }).then((outcome) => {
         if (answer(outcome) || !inCall()) return
-        tellGemini(describeOutcome(request, outcome))
+        report(describeOutcome(request, outcome))
       })
     })
   }
@@ -1022,7 +1228,7 @@
       }
       scope2d.stroke()
       micLabel.textContent = "Mic " + Math.min(100, Math.round(rms * 400)) + "%"
-      sentLabel.textContent = "sent " + sentChunks + " chunks"
+      sentLabel.textContent = liveEngine === "gpt-live" ? "WebRTC audio" : "sent " + sentChunks + " chunks"
     }
     rafId = requestAnimationFrame(drawScope)
   }
@@ -1274,6 +1480,355 @@
     } catch {}
   }
 
+  async function preparePlayback(live) {
+    playCtx = new AudioContext()
+    await playCtx.resume()
+    if (!live()) return false
+    dbg("audio ctx " + playCtx.state)
+    const chain = outputChain(playCtx)
+    playGain = chain.gain
+    playComp = chain.comp
+    dbg("output gain " + playGain.gain.value)
+    return true
+  }
+
+  async function openGeminiSession(live) {
+    setStatus("Connecting…", "")
+    const handle = resumeHandle
+    history = handle ? [] : buildHistory()
+    dbg(handle ? "resuming the Gemini session" : "history " + history.length + " turns")
+    const sessionRequest = handle
+      ? { resume: handle }
+      : { history: history.length > 0, ...(EXT && EXT.browserControl ? { browser: true } : {}) }
+    const payload = await bridge("/session", sessionRequest)
+    if (!live()) return
+    const transport = payload.data && payload.data.transport
+    if (!transport || !transport.url || !transport.token) throw new Error("Bad session response")
+    dbg("transport " + transport.type + " " + new URL(transport.url).hostname + " token " + transport.token.length)
+
+    if (!(await preparePlayback(live))) return
+
+    dbg("opening ws")
+    const socket = new WebSocket(transport.url + "?access_token=" + encodeURIComponent(transport.token))
+    ws = socket
+    socket.binaryType = "arraybuffer"
+
+    setupTimer = setTimeout(() => {
+      if (!live()) return
+      dbg("setup timeout")
+      if (handle) {
+        resumeHandle = null
+        reconnect(0)
+        return
+      }
+      endCall()
+      showError("Gemini did not finish setup. Try again.")
+    }, 10000)
+
+    const handleRaw = (text) => {
+      if (!live()) return
+      msgCount++
+      if (msgCount <= 6 || msgCount % 30 === 0) {
+        dbg("msg " + msgCount + " " + text.length + "b " + text.slice(0, 70))
+      }
+      handleMessage(text, live)
+    }
+
+    socket.onopen = () => {
+      if (!live()) return
+      dbg("ws open")
+      socket.send(JSON.stringify({ setup: { model: MODEL } }))
+      dbg("setup sent")
+    }
+    socket.onmessage = (event) => {
+      const data = event.data
+      if (typeof data === "string") return handleRaw(data)
+      if (data instanceof ArrayBuffer) return handleRaw(new TextDecoder().decode(data))
+      if (data && typeof data.text === "function") {
+        data.text().then(handleRaw).catch((err) => dbg("blob error " + err))
+        return
+      }
+      dbg("unknown frame " + Object.prototype.toString.call(data))
+    }
+    socket.onerror = () => {
+      dbg("ws error")
+      if (live()) showError("Connection error.")
+    }
+    socket.onclose = (event) => {
+      dbg("ws close " + event.code + " " + event.reason)
+      if (!live()) return
+      if (handle && !ready) {
+        // The old session cannot be resumed. Start a new one with the transcript.
+        resumeHandle = null
+        reconnect(0)
+      } else if (event.code === 1000 && !leaving) {
+        endCall()
+        showError("Gemini ended the call. " + (isWindows ? "Click" : "Tap") + " Call to start again.")
+      } else if (reconnectAttempts < 5) {
+        reconnectAttempts++
+        showError("Connection lost — reconnecting…")
+        reconnect(1500)
+      } else {
+        endCall()
+        showError("Call disconnected (" + event.code + "). " + (isWindows ? "Click" : "Tap") + " Call to retry.")
+      }
+    }
+  }
+
+  function waitForIceGathering(pc, timeoutMs = 2500) {
+    if (!pc || pc.iceGatheringState === "complete") return Promise.resolve()
+    return new Promise((resolve) => {
+      let done = false
+      const finish = () => {
+        if (done) return
+        done = true
+        clearTimeout(timer)
+        try { pc.removeEventListener("icegatheringstatechange", onState) } catch {}
+        resolve()
+      }
+      const onState = () => {
+        if (pc.iceGatheringState === "complete") finish()
+      }
+      const timer = setTimeout(finish, timeoutMs)
+      try {
+        if (typeof pc.addEventListener === "function") pc.addEventListener("icegatheringstatechange", onState)
+        else pc.onicegatheringstatechange = onState
+      } catch {}
+      onState()
+    })
+  }
+
+  function dropGptConnection(live, reason) {
+    if (!live()) return
+    if (reconnectAttempts < 5) {
+      reconnectAttempts++
+      showError("Connection lost — reconnecting…")
+      reconnect(1500)
+    } else {
+      endCall()
+      showError(reason + ". " + (isWindows ? "Click" : "Tap") + " Call to retry.")
+    }
+  }
+
+  function handleGptDelegation(msg, live) {
+    const delegation = msg.delegation || {}
+    if (delegation.target && delegation.target !== "client") return
+    const delegationId = typeof delegation.id === "string" ? delegation.id : ""
+    if (!delegationId) return
+    const request = stripSpokenEnd(gptInputBuffer) || gptLastUserText
+    const route = routeGptRequest(request)
+    dbg("delegation " + delegationId.slice(0, 28) + " -> " + route.name)
+    const report = (text) => tellModel(text, delegationId)
+    void handleToolCall({ id: delegationId, name: route.name, args: route.args }, live, report)
+      .then((result) => {
+        if (!live()) return
+        const response = (result && result.response) || {}
+        if (response.error) {
+          gptCommentary("That failed: " + response.error + ". Tell the user briefly.", delegationId)
+        } else if (response.result) {
+          gptCommentary(response.result, delegationId)
+        }
+      })
+      .catch((error) => {
+        if (!live()) return
+        dbg("delegation error " + (error.message || error))
+        gptCommentary("That failed: " + (error.message || String(error)) + ". Tell the user briefly.", delegationId)
+      })
+  }
+
+  function handleGptMessage(raw, live) {
+    let msg
+    try { msg = JSON.parse(raw) } catch { return }
+    const type = String(msg.type || "")
+    if (type !== "session.usage.updated") dbg("voice event " + type)
+
+    if (type === "session.started") {
+      reconnectAttempts = 0
+      if (setupTimer) { clearTimeout(setupTimer); setupTimer = null }
+      ready = true
+      gptSessionClosed = false
+      gptClosing = false
+      showError("")
+      dbg("voice session started")
+      flushGptLateResults()
+      if (muted) setStatus("Muted", "")
+      else setIdleStatus()
+      return
+    }
+
+    if (type === "session.input_transcript.delta") {
+      const delta = typeof msg.delta === "string" ? msg.delta : ""
+      if (!delta) return
+      const start = Number(msg.start_ms)
+      const end = Number(msg.end_ms)
+      if (gptLastInputEnd !== null && Number.isFinite(start) && start - gptLastInputEnd > 2000) {
+        finishRole("user")
+        if (gptInputBuffer.trim()) gptLastUserText = stripSpokenEnd(gptInputBuffer)
+        gptInputBuffer = ""
+      }
+      if (liveModel && gptLastOutputEnd !== null && Number.isFinite(start) && start - gptLastOutputEnd > 2000) {
+        finishRole("model")
+      }
+      dbg("heard: " + delta.slice(0, 80))
+      appendText("user", delta)
+      gptInputBuffer += delta
+      if (Number.isFinite(end)) gptLastInputEnd = end
+      return
+    }
+
+    if (type === "session.output_transcript.delta") {
+      const delta = typeof msg.delta === "string" ? msg.delta : ""
+      if (!delta) return
+      const start = Number(msg.start_ms)
+      const end = Number(msg.end_ms)
+      if (gptLastOutputEnd !== null && Number.isFinite(start) && start - gptLastOutputEnd > 2000) {
+        finishRole("model")
+      }
+      if (liveUser && gptLastInputEnd !== null && Number.isFinite(start) && start - gptLastInputEnd > 2000) {
+        finishRole("user")
+      }
+      dbg("says: " + delta.slice(0, 80))
+      appendText("model", delta)
+      if (Number.isFinite(end)) gptLastOutputEnd = end
+      setStatus("Speaking", "speaking")
+      if (gptSpeakTimer) clearTimeout(gptSpeakTimer)
+      gptSpeakTimer = setTimeout(() => {
+        gptSpeakTimer = null
+        if (!active || liveEngine !== "gpt-live") return
+        setIdleStatus()
+        flushGptLateResults()
+      }, 1600)
+      return
+    }
+
+    if (type === "session.delegation.created") {
+      handleGptDelegation(msg, live)
+      return
+    }
+
+    if (type === "session.closed") {
+      gptSessionClosed = true
+      dbg("voice session closed " + String(msg.reason || ""))
+      if (live() && !gptClosing) {
+        if (msg.reason === "connection_lost" && reconnectAttempts < 5) {
+          reconnectAttempts++
+          showError("Connection lost — reconnecting…")
+          reconnect(1500)
+        } else {
+          endCall(false)
+          const why = msg.reason === "expired"
+            ? "Voice session ended (time limit)."
+            : "Voice session ended."
+          showError(why + " " + (isWindows ? "Click" : "Tap") + " Call to start again.")
+          setStatus("Error", "error")
+        }
+      }
+      return
+    }
+
+    if (type === "error") {
+      const info = msg.error || {}
+      const message = info.message || info.code || "Voice error"
+      dbg("voice error " + String(message).slice(0, 160))
+      if (live() && active) showError(String(message).slice(0, 300))
+      return
+    }
+  }
+
+  async function openGptLiveSession(live) {
+    gptClosing = false
+    gptSessionClosed = false
+    resumeHandle = null
+    setStatus("Connecting…", "")
+    history = buildHistory()
+    dbg("history " + history.length + " turns for GPT-Live")
+    if (!(await preparePlayback(live))) return
+
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] })
+    peer = pc
+    const remote = new MediaStream()
+    pc.ontrack = (event) => {
+      if (!live() || peer !== pc) return
+      const track = event && event.track
+      if (track) {
+        try { remote.addTrack(track) } catch {}
+      }
+      if (remoteSource) return
+      try {
+        remoteSource = playCtx.createMediaStreamSource(remote)
+        remoteSource.connect(playGain || playCtx.destination)
+        dbg("remote audio connected")
+      } catch (error) {
+        dbg("remote audio error " + (error.message || error))
+      }
+    }
+    pc.onconnectionstatechange = () => {
+      if (!live() || peer !== pc) return
+      dbg("peer " + pc.connectionState)
+      if (pc.connectionState === "failed") dropGptConnection(live, "Voice connection failed")
+    }
+    for (const track of micStream ? micStream.getAudioTracks() : []) {
+      try { pc.addTrack(track, micStream) } catch (error) { dbg("addTrack error " + (error.message || error)) }
+    }
+    const channel = pc.createDataChannel("oai-events")
+    dataChannel = channel
+    channel.onopen = () => { if (live()) dbg("events open") }
+    channel.onmessage = (event) => {
+      if (!live()) return
+      msgCount++
+      const text = String(event.data)
+      if (msgCount <= 6 || msgCount % 30 === 0) dbg("msg " + msgCount + " " + text.length + "b " + text.slice(0, 70))
+      handleGptMessage(text, live)
+    }
+    channel.onclose = () => {
+      if (!live() || gptClosing || gptSessionClosed) return
+      dbg("events closed")
+      dropGptConnection(live, "Voice connection lost")
+    }
+    channel.onerror = () => { if (live()) dbg("events error") }
+
+    dbg("creating WebRTC offer")
+    const offer = await pc.createOffer()
+    dbg("offer ready")
+    await pc.setLocalDescription(offer)
+    dbg("local description set")
+    await waitForIceGathering(pc)
+    if (!live()) return
+    const sdp = (pc.localDescription && pc.localDescription.sdp) || (offer && offer.sdp) || ""
+    if (!sdp) throw new Error("Could not create a WebRTC offer.")
+    const candidates = (sdp.match(/a=candidate/g) || []).length
+    dbg("ice gathering " + pc.iceGatheringState + " candidates " + candidates)
+    const sessionRequest = {
+      engine: "gpt-live",
+      sdp,
+      ...(history.length ? { turns: history } : {}),
+      ...(EXT && EXT.browserControl ? { browser: true } : {}),
+    }
+    dbg("requesting voice session")
+    const payload = await bridge("/session", sessionRequest)
+    if (!live()) return
+    const transport = payload.data && payload.data.transport
+    if (!transport || !transport.sdp) throw new Error("Bad session response")
+    dbg("voice transport " + transport.type + " model " + payload.data.model)
+    setupTimer = setTimeout(() => {
+      if (!live()) return
+      dbg("setup timeout")
+      endCall()
+      showError("Voice session did not finish setup. Try again.")
+    }, 15000)
+    await pc.setRemoteDescription({ type: "answer", sdp: transport.sdp })
+    if (!live()) return
+    try {
+      micSource = playCtx.createMediaStreamSource(micStream)
+      analyser = playCtx.createAnalyser()
+      analyser.fftSize = 1024
+      micSource.connect(analyser)
+      scope2d = scope.getContext("2d")
+      extrasEl.hidden = false
+      drawScope()
+    } catch {}
+  }
+
   async function startCall({ resume = false } = {}) {
     await platformReady
     if (active) return
@@ -1290,6 +1845,7 @@
       resumeHandle = null
       muted = false
       reconnectAttempts = 0
+      gptLateResults = []
       debugEl.textContent = ""
       openHelperTab()
     }
@@ -1346,92 +1902,25 @@
       applyMute()
       dbg("mic granted")
 
-      setStatus("Connecting…", "")
-      const handle = resumeHandle
-      history = handle ? [] : buildHistory()
-      dbg(handle ? "resuming the Gemini session" : "history " + history.length + " turns")
-      const sessionRequest = handle
-        ? { resume: handle }
-        : { history: history.length > 0, ...(EXT && EXT.browserControl ? { browser: true } : {}) }
-      const payload = await bridge("/session", sessionRequest)
-      if (!live()) return
-      const transport = payload.data && payload.data.transport
-      if (!transport || !transport.url || !transport.token) throw new Error("Bad session response")
-      dbg("transport " + transport.type + " " + new URL(transport.url).hostname + " token " + transport.token.length)
-
-      playCtx = new AudioContext()
-      await playCtx.resume()
-      if (!live()) return
-      dbg("audio ctx " + playCtx.state)
-      const chain = outputChain(playCtx)
-      playGain = chain.gain
-      playComp = chain.comp
-      dbg("output gain " + playGain.gain.value)
-
-      dbg("opening ws")
-      const socket = new WebSocket(transport.url + "?access_token=" + encodeURIComponent(transport.token))
-      ws = socket
-      socket.binaryType = "arraybuffer"
-
-      setupTimer = setTimeout(() => {
+      let engine = "gemini"
+      if (isWindows || EXT) {
+        try {
+          const response = await apiFetch("/voice")
+          if (response.ok) {
+            const info = await response.json()
+            if (info && info.engine === "gpt-live") engine = "gpt-live"
+          }
+        } catch {}
         if (!live()) return
-        dbg("setup timeout")
-        if (handle) {
-          resumeHandle = null
-          reconnect(0)
-          return
-        }
-        endCall()
-        showError("Gemini did not finish setup. Try again.")
-      }, 10000)
-
-      const handleRaw = (text) => {
-        if (!live()) return
-        msgCount++
-        if (msgCount <= 6 || msgCount % 30 === 0) {
-          dbg("msg " + msgCount + " " + text.length + "b " + text.slice(0, 70))
-        }
-        handleMessage(text, live)
       }
-
-      socket.onopen = () => {
-        if (!live()) return
-        dbg("ws open")
-        socket.send(JSON.stringify({ setup: { model: MODEL } }))
-        dbg("setup sent")
-      }
-      socket.onmessage = (event) => {
-        const data = event.data
-        if (typeof data === "string") return handleRaw(data)
-        if (data instanceof ArrayBuffer) return handleRaw(new TextDecoder().decode(data))
-        if (data && typeof data.text === "function") {
-          data.text().then(handleRaw).catch((err) => dbg("blob error " + err))
-          return
-        }
-        dbg("unknown frame " + Object.prototype.toString.call(data))
-      }
-      socket.onerror = () => {
-        dbg("ws error")
-        if (live()) showError("Connection error.")
-      }
-      socket.onclose = (event) => {
-        dbg("ws close " + event.code + " " + event.reason)
-        if (!live()) return
-        if (handle && !ready) {
-          // The old session cannot be resumed. Start a new one with the transcript.
-          resumeHandle = null
-          reconnect(0)
-        } else if (event.code === 1000 && !leaving) {
-          endCall()
-          showError("Gemini ended the call. " + (isWindows ? "Click" : "Tap") + " Call to start again.")
-        } else if (reconnectAttempts < 5) {
-          reconnectAttempts++
-          showError("Connection lost — reconnecting…")
-          reconnect(1500)
-        } else {
-          endCall()
-          showError("Call disconnected (" + event.code + "). " + (isWindows ? "Click" : "Tap") + " Call to retry.")
-        }
+      liveEngine = engine
+      if (liveEngine === "gpt-live") {
+        modelWho = "Assistant"
+        dbg("using GPT-Live (WebRTC)")
+        await openGptLiveSession(live)
+      } else {
+        modelWho = "Gemini"
+        await openGeminiSession(live)
       }
     } catch (error) {
       if (!live()) return
@@ -1439,6 +1928,14 @@
       const message = error && error.message ? error.message : String(error)
       if (error && error.name === "NotAllowedError") {
         releaseCall()
+        if (EXT && EXT.onMicDenied) {
+          try { EXT.onMicDenied(error) } catch {}
+          showError("Microphone permission needed — allow the microphone in the tab that just opened, then the call will resume.")
+          setStatus("Paused", "")
+          callBtn.disabled = false
+          callBtn.textContent = "📞 Call"
+          return
+        }
         showError("Microphone paused — " + (isWindows ? "click" : "tap") + " the page or Call to resume.")
         setStatus("Paused", "")
         callBtn.disabled = false
@@ -1476,6 +1973,37 @@
     leaving = false
     callId++
     if (setupTimer) { clearTimeout(setupTimer); setupTimer = null }
+    if (gptSpeakTimer) { clearTimeout(gptSpeakTimer); gptSpeakTimer = null }
+    gptClosing = true
+    if (dataChannel) {
+      const channel = dataChannel
+      dataChannel = null
+      try {
+        if (channel.readyState === "open") channel.send(JSON.stringify({ type: "session.close" }))
+      } catch {}
+      channel.onopen = null
+      channel.onmessage = null
+      channel.onclose = null
+      channel.onerror = null
+      try { channel.close() } catch {}
+    }
+    if (peer) {
+      const pc = peer
+      peer = null
+      pc.ontrack = null
+      pc.onconnectionstatechange = null
+      try { pc.close() } catch {}
+    }
+    if (remoteSource) {
+      try { remoteSource.disconnect() } catch {}
+      remoteSource = null
+    }
+    gptLastInputEnd = null
+    gptLastOutputEnd = null
+    gptInputBuffer = ""
+    gptLastUserText = ""
+    gptSessionClosed = false
+    gptClosing = false
     if (ws) {
       try { ws.close(1000) } catch {}
       ws = null
@@ -1511,6 +2039,7 @@
     document.removeEventListener("pointerdown", resumeCall)
     releaseCall()
     lateResults = []
+    gptLateResults = []
     if (routeWindow && !routeWindow.closed) {
       try { routeWindow.close() } catch {}
     }
@@ -1562,8 +2091,15 @@
   muteBtn.addEventListener("click", toggleMute)
 
   testBtn.addEventListener("click", () => {
-    if (!active || !ws || ws.readyState !== WebSocket.OPEN) return
+    if (!active) return
     if (playCtx && playCtx.state === "suspended") playCtx.resume().catch(() => {})
+    if (liveEngine === "gpt-live") {
+      if (!ready) return
+      gptCommentary("Say hello in one short sentence.")
+      dbg("test reply requested")
+      return
+    }
+    if (!ws || ws.readyState !== WebSocket.OPEN) return
     ws.send(JSON.stringify({
       realtimeInput: { text: "Say hello in one short sentence." },
     }))
@@ -1571,6 +2107,10 @@
   })
 
   doneBtn.addEventListener("click", () => {
+    if (liveEngine === "gpt-live") {
+      dbg("done talking is automatic with GPT-Live")
+      return
+    }
     if (!active || !ws || ws.readyState !== WebSocket.OPEN) return
     ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }))
     dbg("audioStreamEnd sent")

@@ -33,6 +33,7 @@ jobs:
           node --check shared/web/sw.js
           node --check platforms/browser-extension/background.js
           node --check platforms/browser-extension/extension-boot.js
+          node --check platforms/browser-extension/mic.js
       - name: Check PowerShell syntax
         if: runner.os == 'Windows'
         shell: pwsh

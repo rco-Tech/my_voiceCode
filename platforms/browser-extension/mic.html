@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>my voiceCode — Microphone permission</title>
+<link rel="stylesheet" href="mic.css" />
+</head>
+<body>
+<main>
+  <h1>my <span>voiceCode</span></h1>
+  <section class="mic-card">
+    <h2>Allow the microphone</h2>
+    <p>The browser side panel cannot show the microphone permission prompt itself. Click the button below, then choose <b>Allow</b> in the browser prompt. The call will resume automatically.</p>
+    <button id="mic-allow" class="mb" type="button">Allow microphone</button>
+    <p id="mic-status" class="mic-status" role="status"></p>
+  </section>
+</main>
+<script src="mic.js"></script>
+</body>
+</html>

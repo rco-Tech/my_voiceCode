@@ -54,10 +54,14 @@ class ExtensionBuildTest(unittest.TestCase):
             )
             for name in (
                 "background.js", "extension-boot.js", "extension.css",
+                "mic.html", "mic.js", "mic.css",
                 "icons/icon-16.png", "icons/icon-32.png", "icons/icon-48.png",
                 "icons/icon-128.png", "icons/icon-180.png", "icons/icon-192.png",
             ):
                 self.assertTrue((out / name).is_file(), name)
+            mic_page = (out / "mic.html").read_text(encoding="utf-8")
+            self.assertIn('src="mic.js"', mic_page)
+            self.assertIn('id="mic-allow"', mic_page)
 
 
 if __name__ == "__main__":
