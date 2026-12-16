@@ -316,6 +316,7 @@ Tested with **OpenCode v2.2.7** using V2 permission syntax (`agents.<name>.permi
 | Windows: “Found only the OpenCode command shim” | The bridge needs `opencode.exe`, not `opencode.cmd`. Install OpenCode for Windows or set `VOICE_OPENCODE` to the full path of `opencode.exe`. |
 | Windows: app won’t open a file | Only the home folder and the current session’s folder are allowed. Some types are only shown in Explorer by design. |
 | Windows: voice says it can’t find an app | Use its Start-menu name, or answer which of the several matches it asks about. |
+| “Unsupported voice model: gemini-3.8-live” | OpenCode must offer a Gemini Live model (`opencode api get /api/experimental/voice/models`). A stored Gemini key is not enough when the OpenCode account/workspace policy denies `provider.use` for `google` (only `opencode`/`opencode-go` allowed); allow Google in OpenCode or use a workspace without that restriction. |
 
 ## Project layout
 

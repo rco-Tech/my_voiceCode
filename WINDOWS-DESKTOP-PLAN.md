@@ -76,7 +76,7 @@ Checked on the dev PC with Python 3.14 and OpenCode 2.5.1.
 | Where is OpenCode's config? | `~\.config\opencode`, as on Android. This PC uses `opencode.jsonc`, not `.json` | Marker files can stay where they are |
 | Is a project normally inside the home folder? | No. This repo is in `C:\Projects`, so the viewer would refuse all of it | Change the allowed folders |
 | Is the pairing token private next to `server.py`? | No. Any signed-in user of the PC can change files in `C:\Projects\…` | Move private files to `%LOCALAPPDATA%` |
-| Can Gemini be used on this PC yet? | No. OpenCode lists every Gemini voice model as unavailable | **You:** connect Google in OpenCode (`/connect`) before the first real call |
+| Can Gemini be used on this PC yet? | No. A Gemini key is stored, but the OpenCode workspace policy denies `provider.use` except for `opencode`/`opencode-go`, so the Gemini Live models never become available | **You:** allow Google in OpenCode, or use a workspace without that policy; the bridge now shows OpenCode's real error message |
 
 ## Phase 0: a correct bridge on Windows
 
