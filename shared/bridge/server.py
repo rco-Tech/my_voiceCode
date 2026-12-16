@@ -65,6 +65,7 @@ MAX_REPLY_CHARS = 8000
 CALL_TIMEOUT = 150
 CALL_CHECK_INTERVAL = 15
 TOKEN_FILE = STATE_DIR / "bridge-token"
+CHOSEN_FILE = STATE_DIR / "chosen-session"
 # Cookies are shared by every port on a host, so each bridge needs its own name.
 COOKIE_NAME = f"voice_bridge_{PORT}"
 COOKIE_MAX_AGE = 400 * 24 * 60 * 60
@@ -82,7 +83,7 @@ PUBLIC_PATHS = {
     "/apple-touch-icon.png",
     "/apple-touch-icon-precomposed.png",
 }
-QUIET_PATHS = {"/state", "/target", "/health", "/ask"}
+QUIET_PATHS = {"/state", "/target", "/sessions", "/health", "/ask"}
 MAX_VIEW_BYTES = 2 * 1024 * 1024
 MAX_VIEW_ENTRIES = 500
 MAX_BODY_BYTES = 1024 * 1024
@@ -406,11 +407,82 @@ def describe_session(info, switches):
 
 
 last_target_id = None
+chosen_lock = threading.Lock()
+
+
+def chosen_session():
+    """The session the user picked in the header, or None for automatic."""
+    with chosen_lock:
+        try:
+            value = CHOSEN_FILE.read_text(encoding="ascii").strip()
+        except OSError:
+            return None
+    return value if ID_RE.match(value) else None
+
+
+def set_chosen_session(session_id):
+    with chosen_lock:
+        if session_id is None:
+            CHOSEN_FILE.unlink(missing_ok=True)
+            return
+        CHOSEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        CHOSEN_FILE.write_text(session_id + "\n", encoding="ascii")
+
+
+SESSIONS_PATH = "/api/session?limit=30&parentID=null"
+
+
+def list_sessions():
+    """Root sessions for the header picker: running and newest first."""
+    active, listed = api_get_all(ACTIVE_PATH, SESSIONS_PATH)
+    active_ids = set(info_of(active))
+    chosen = chosen_session()
+    sessions = []
+    for row in rows_of(listed):
+        session_id = row.get("id")
+        if not session_id or row.get("parentID"):
+            continue
+        sessions.append({
+            "sessionID": session_id,
+            "title": row.get("title"),
+            "directory": (row.get("location") or {}).get("directory"),
+            "updated": (row.get("time") or {}).get("updated"),
+            "running": session_id in active_ids,
+            "chosen": session_id == chosen,
+        })
+    if chosen and all(item["sessionID"] != chosen for item in sessions):
+        info = info_of(api_get(f"/api/session/{chosen}"))
+        if info.get("id") == chosen:
+            sessions.append({
+                "sessionID": chosen,
+                "title": info.get("title"),
+                "directory": (info.get("location") or {}).get("directory"),
+                "updated": (info.get("time") or {}).get("updated"),
+                "running": chosen in active_ids,
+                "chosen": True,
+            })
+    sessions.sort(
+        key=lambda item: (
+            item["sessionID"] != chosen,
+            not item["running"],
+            -(item["updated"] or 0),
+        )
+    )
+    return {"sessions": sessions, "chosen": chosen}
 
 
 def current_target():
     """Describe the session the app should show, or None if there is none."""
     global last_target_id
+    chosen = chosen_session()
+    if chosen:
+        info, switches = api_get_all(f"/api/session/{chosen}", agent_switch_path(chosen))
+        info = info_of(info)
+        if info.get("id") == chosen:
+            last_target_id = chosen
+            return describe_session(info, switches)
+        # The chosen session is gone; fall back to the automatic choice.
+        set_chosen_session(None)
     # The target rarely changes, so ask for the previous one's agent at the
     # same time instead of waiting to learn which session it is.
     guess = last_target_id
@@ -425,6 +497,25 @@ def current_target():
     return describe_session(info, switches[0])
 
 
+def api_error_detail(proc):
+    """The useful part of a failed OpenCode CLI call.
+
+    The CLI prints a JSON message on stdout (for example an invalid model)
+    and a short HTTP status on stderr, so stdout is preferred when it is JSON.
+    """
+    out = (proc.stdout or "").strip()
+    if out:
+        try:
+            parsed = json.loads(out)
+            if isinstance(parsed, dict):
+                message = parsed.get("message")
+                if isinstance(message, str) and message.strip():
+                    return message.strip()[:800]
+        except Exception:  # noqa: BLE001
+            pass
+    return (proc.stderr or out or "opencode api failed").strip()[-800:]
+
+
 def api_post(path, payload, timeout=30):
     try:
         proc = run_cmd([opencode(), "api", "post", path, "--data", json.dumps(payload)], timeout)
@@ -435,8 +526,7 @@ def api_post(path, payload, timeout=30):
     except Exception as error:  # noqa: BLE001
         return None, str(error)
     if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "opencode api failed").strip()
-        return None, detail[-800:]
+        return None, api_error_detail(proc)
     out = (proc.stdout or "").strip()
     if not out:
         return {}, None
@@ -1075,6 +1165,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, json.dumps(news))
         elif path == "/target":
             self._send(200, json.dumps(current_target() or {"sessionID": None}))
+        elif path == "/sessions":
+            self._send(200, json.dumps(list_sessions()))
         elif path == "/state":
             self._send(200, json.dumps(poll_call()))
         elif path == "/manifest.webmanifest":
@@ -1158,8 +1250,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             out = (proc.stdout or "").strip()
             if proc.returncode != 0:
-                detail = (proc.stderr or out or "opencode api failed").strip()
-                self._send(502, json.dumps({"error": detail[-1000:]}))
+                self._send(502, json.dumps({"error": api_error_detail(proc)}))
                 return
             try:
                 parsed = json.loads(out)
@@ -1179,6 +1270,21 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, json.dumps({"error": str(error)}))
                 return
             self._send(200, json.dumps({"ok": True}))
+            return
+
+        if path == "/target":
+            session_id = body.get("sessionID")
+            if session_id is not None:
+                if not isinstance(session_id, str) or not ID_RE.match(session_id):
+                    self._send(400, json.dumps({"error": "Invalid session ID."}))
+                    return
+                info = info_of(api_get(f"/api/session/{session_id}"))
+                if info.get("id") != session_id:
+                    self._send(404, json.dumps({"error": "That OpenCode session is not available."}))
+                    return
+            set_chosen_session(session_id)
+            target = current_target()
+            self._send(200, json.dumps({"ok": True, "target": target or {"sessionID": None}}))
             return
 
         if path == "/ask":

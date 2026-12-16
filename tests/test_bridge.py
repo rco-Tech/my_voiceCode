@@ -36,6 +36,7 @@ class BridgeTest(unittest.TestCase):
         self.home = Path(temp.name)
         self.commands = []
         self.sessions = [{"id": "ses_1", "location": {"directory": "/p"}}]
+        self.listed_sessions = None
         self.active = ["ses_1"]
         self.switches = []
         self.permissions = []
@@ -53,6 +54,7 @@ class BridgeTest(unittest.TestCase):
             mock.patch.object(bridge, "run_cmd", self.fake_command),
             mock.patch.object(self.platform, "run_cmd", self.fake_command),
             mock.patch.object(bridge, "TOKEN_FILE", self.home / "bridge-token"),
+            mock.patch.object(bridge, "CHOSEN_FILE", self.home / "chosen-session"),
             mock.patch.object(bridge, "MEMORY_FILE", self.home / "memory.md"),
             mock.patch.object(bridge.Path, "home", lambda: self.home),
             mock.patch.object(bridge.Handler, "log_message", lambda *args: None),
@@ -79,7 +81,8 @@ class BridgeTest(unittest.TestCase):
             elif path == "/api/session/active":
                 data = {session_id: {} for session_id in self.active}
             elif path.startswith("/api/session?"):
-                data = [{"agent": self.agent, **row} for row in self.sessions]
+                rows = self.sessions if self.listed_sessions is None else self.listed_sessions
+                data = [{"agent": self.agent, **row} for row in rows]
             elif path.endswith("/prompt"):
                 data = {"id": "msg_new"}
             elif path.endswith("/context"):
@@ -88,10 +91,12 @@ class BridgeTest(unittest.TestCase):
                 data = self.switches
             elif "/message?" in path:
                 data = list(reversed(self.history))
-            elif path == "/api/session/ses_1":
-                data = {"id": "ses_1", "agent": self.agent, "location": {"directory": "/p"}}
             elif path == "/api/session/ses_child":
                 data = {"id": "ses_child", "parentID": "ses_1", "agent": "explore"}
+            elif path.startswith("/api/session/") and path.count("/") == 3:
+                session_id = path.rsplit("/", 1)[1]
+                row = next((row for row in self.sessions if row.get("id") == session_id), None)
+                data = {"agent": self.agent, **row} if row else {}
         return subprocess.CompletedProcess(command, 0, json.dumps({"data": data}), "")
 
     def request(self, method, path, body=None, paired=True, **headers):
@@ -283,6 +288,78 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual((target["sessionID"], target["agent"]), ("ses_2", "voice-readonly"))
         self.assertIn("ses_2", self.commands[-1][3])
 
+    # Session picker
+
+    def session_rows(self):
+        return [
+            {"id": "ses_1", "title": "One", "location": {"directory": "/p/one"}, "time": {"updated": 5}},
+            {"id": "ses_2", "title": "Two", "location": {"directory": "/p/two"}, "time": {"updated": 9}},
+            {"id": "ses_3", "title": "Three", "location": {"directory": "/p/three"}, "time": {"updated": 12}},
+        ]
+
+    def test_sessions_lists_running_first(self):
+        self.sessions = self.session_rows()
+        self.active = ["ses_1"]
+        status, text, _ = self.request("GET", "/sessions")
+        self.assertEqual(status, 200)
+        data = json.loads(text)
+        self.assertIsNone(data["chosen"])
+        # Running first, then newest updated.
+        self.assertEqual([item["sessionID"] for item in data["sessions"]], ["ses_1", "ses_3", "ses_2"])
+        self.assertEqual([item["running"] for item in data["sessions"]], [True, False, False])
+        self.assertEqual(data["sessions"][0]["title"], "One")
+        self.assertEqual(self.request("GET", "/sessions", paired=False)[0], 401)
+
+    def test_chosen_session_stays_until_changed(self):
+        self.sessions = self.session_rows()
+        self.active = ["ses_1"]
+        status, text, _ = self.request("POST", "/target", {"sessionID": "ses_2"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(text)["target"]["sessionID"], "ses_2")
+        self.assertTrue((self.home / "chosen-session").exists())
+        # Another session running or newer does not change the chosen one.
+        self.active = ["ses_3"]
+        self.assertEqual(self.target()["sessionID"], "ses_2")
+        data = json.loads(self.request("GET", "/sessions")[1])
+        self.assertEqual(data["chosen"], "ses_2")
+        self.assertEqual(data["sessions"][0]["sessionID"], "ses_2")
+        self.assertTrue(data["sessions"][0]["chosen"])
+        # Choose another one, then go back to automatic.
+        self.assertEqual(
+            json.loads(self.request("POST", "/target", {"sessionID": "ses_3"})[1])["target"]["sessionID"],
+            "ses_3",
+        )
+        self.assertEqual(self.target()["sessionID"], "ses_3")
+        status, text, _ = self.request("POST", "/target", {"sessionID": None})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(text)["target"]["sessionID"], "ses_3")
+        self.assertFalse((self.home / "chosen-session").exists())
+        self.assertIsNone(json.loads(self.request("GET", "/sessions")[1])["chosen"])
+
+    def test_chosen_session_validation(self):
+        self.sessions = self.session_rows()
+        for bad in ("", "../x", "ses 2", 3):
+            self.assertEqual(self.request("POST", "/target", {"sessionID": bad})[0], 400)
+        self.assertEqual(self.request("POST", "/target", {"sessionID": "ses_gone"})[0], 404)
+        self.assertEqual(self.request("POST", "/target", {"sessionID": "ses_1"}, paired=False)[0], 401)
+        self.assertFalse((self.home / "chosen-session").exists())
+
+    def test_a_vanished_chosen_session_falls_back(self):
+        self.sessions = self.session_rows()
+        self.assertEqual(self.request("POST", "/target", {"sessionID": "ses_1"})[0], 200)
+        self.sessions = [{"id": "ses_2", "location": {"directory": "/p/two"}}]
+        self.active = []
+        self.assertEqual(self.target()["sessionID"], "ses_2")
+        self.assertFalse((self.home / "chosen-session").exists())
+
+    def test_sessions_list_includes_a_chosen_session_outside_the_recent_list(self):
+        self.sessions = self.session_rows()
+        self.assertEqual(self.request("POST", "/target", {"sessionID": "ses_1"})[0], 200)
+        self.listed_sessions = [row for row in self.session_rows() if row["id"] != "ses_1"]
+        data = json.loads(self.request("GET", "/sessions")[1])
+        self.assertEqual(data["chosen"], "ses_1")
+        self.assertIn("ses_1", [item["sessionID"] for item in data["sessions"]])
+
     # Replies
 
     def test_reply_parts_are_separated(self):
@@ -452,6 +529,16 @@ class BridgeTest(unittest.TestCase):
         self.assertIsNone(payload)
         self.assertIn("too long", error)
         self.assertIn("Nothing was sent", error)
+
+    def test_api_errors_prefer_the_json_message_on_stdout(self):
+        failed = subprocess.CompletedProcess(
+            ["opencode"], 1,
+            json.dumps({"message": "Unsupported voice model: gemini-3.8-live."}),
+            "HTTP 400 Bad Request",
+        )
+        self.assertEqual(bridge.api_error_detail(failed), "Unsupported voice model: gemini-3.8-live.")
+        plain = subprocess.CompletedProcess(["opencode"], 1, "", "boom")
+        self.assertEqual(bridge.api_error_detail(plain), "boom")
 
     def test_unpaired_errors_use_the_android_wording(self):
         status, text, _ = self.request("GET", "/target", paired=False)

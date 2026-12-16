@@ -131,4 +131,9 @@ master.save(OUT / "icon-1024.png", optimize=True)
 for size in (512, 192, 180):
     master.resize((size, size), Image.LANCZOS).save(OUT / f"icon-{size}.png", optimize=True)
 master.resize((512, 512), Image.LANCZOS).save(OUT / "icon-maskable-512.png", optimize=True)
+master.save(
+    OUT / "icon.ico",
+    format="ICO",
+    sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+)
 print("icons written to", OUT)

@@ -103,6 +103,7 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android" } = {}) 
   const location = { hash, search: "", pathname: "/", port: "8787" }
   const replies = {
     "/health": async () => ({ ok: true, platform: env.platform }),
+    "/sessions": async () => env.sessions ?? { sessions: [], chosen: null },
     "/target": async () => { await sleep(1); return env.target }, "/state": () => env.state ?? {}, "/call": () => ({}), "/pair": () => ({}),
     "/session": () => ({ data: { transport: { type: "websocket", url: "wss://x.invalid/", token: "t" } } }),
     "/permission": () => ({}),
@@ -530,6 +531,33 @@ test("on Windows links open through the bridge, not a pop-up", async () => {
   const result = app.socket().sent.at(-1).toolResponse.functionResponses[0].response.result
   assert.match(result, /default browser/)
   assert.doesNotMatch(result, /Chrome/)
+})
+
+test("on Windows the header lists sessions and posts the chosen one", async () => {
+  const app = boot({ platform: "windows" })
+  app.sessions = {
+    sessions: [
+      { sessionID: "ses_1", title: "One", directory: "C:\\p\\one", running: true, chosen: false },
+      { sessionID: "ses_2", title: "Two", directory: "C:\\p\\two", running: false, chosen: false },
+    ],
+    chosen: null,
+  }
+  await sleep(20)
+  const select = app.el("sessions")
+  assert.equal(select.hidden, false)
+  assert.deepEqual(select.children.map((option) => option.value), ["", "ses_1", "ses_2"])
+  assert.equal(select.value, "")
+  assert.match(select.children[1].textContent, /one/)
+  assert.match(select.children[1].textContent, /running/)
+  select.value = "ses_2"
+  select.fire("change")
+  await sleep(20)
+  const posts = () => app.requests.filter((r) => r.path === "/target" && r.body && "sessionID" in r.body).map((r) => r.body)
+  assert.deepEqual(posts(), [{ sessionID: "ses_2" }])
+  select.value = ""
+  select.fire("change")
+  await sleep(20)
+  assert.deepEqual(posts(), [{ sessionID: "ses_2" }, { sessionID: null }])
 })
 
 test("on Windows an unreachable bridge gets Windows advice", async () => {

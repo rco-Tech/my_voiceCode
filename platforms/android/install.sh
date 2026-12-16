@@ -49,12 +49,14 @@ if [ "$TTS" = "$PLUGIN" ]; then
   install -m 644 "$HERE/opencode/plugins/tts.ts" "$PLUGIN"
 fi
 
-CONFIG="$HOME/.config/opencode/opencode.json"
-if [ ! -f "$CONFIG" ]; then
-  install -m 644 "$SHARED/opencode/opencode.json.example" "$CONFIG"
-  echo "Created $CONFIG (adjust the model if needed)."
+if [ -f "$HOME/.config/opencode/opencode.jsonc" ]; then
+  echo "Keeping existing $HOME/.config/opencode/opencode.jsonc."
+elif [ -f "$HOME/.config/opencode/opencode.json" ]; then
+  echo "Keeping existing $HOME/.config/opencode/opencode.json."
 else
-  echo "Keeping existing $CONFIG."
+  mkdir -p "$HOME/.config/opencode"
+  install -m 644 "$SHARED/opencode/opencode.json.example" "$HOME/.config/opencode/opencode.json"
+  echo "Created $HOME/.config/opencode/opencode.json (adjust the model if needed)."
 fi
 
 # An already running bridge keeps serving the old code, so stop it.

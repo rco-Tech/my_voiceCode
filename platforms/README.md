@@ -6,7 +6,7 @@ One folder per operating system. Code that is the same everywhere lives in
 | Folder | Status |
 | --- | --- |
 | [`android/`](android/) | Working. Installed with `./install.sh` from the top level, which runs `android/install.sh`. |
-| [`windows/`](windows/) | Bridge module in place (plan Phase 0); installer and desktop shell planned. See the [plan](../WINDOWS-DESKTOP-PLAN.md). |
+| [`windows/`](windows/) | Working (plan Phases 0 and 1): bridge module, installer, commands and uninstaller. Desktop shell (tray/push-to-talk) not built yet. See the [plan](../WINDOWS-DESKTOP-PLAN.md). |
 | [`linux/`](linux/) | Planned. |
 | [`macos/`](macos/) | Planned. |
 

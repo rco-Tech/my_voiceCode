@@ -1,8 +1,11 @@
 # Plan: my_voiceCode for Windows (later macOS/Linux)
 
-> Status: draft, no code written yet. Revised 2026-12-15 after checking the first
-> draft against the code and against OpenCode 2.5.1 on the Windows 11 dev PC.
-> Three decisions are open: see [Decisions](#decisions).
+> Status: **Phase 0** (correct bridge on Windows) and **Phase 1** (installer and
+> daily use) are implemented. Revised 2026-12-16 after checking the first draft
+> against the code and against OpenCode 2.5.1 on the Windows 11 PC.
+> **Phase 2** (tray and global push-to-talk) is deferred until Phase 1 has been
+> used for a while; Phase 3 extras remain optional. Decisions: see
+> [Decisions](#decisions).
 
 ## Goal
 
@@ -73,7 +76,7 @@ Checked on the dev PC with Python 3.14 and OpenCode 2.5.1.
 | Where is OpenCode's config? | `~\.config\opencode`, as on Android. This PC uses `opencode.jsonc`, not `.json` | Marker files can stay where they are |
 | Is a project normally inside the home folder? | No. This repo is in `C:\Projects`, so the viewer would refuse all of it | Change the allowed folders |
 | Is the pairing token private next to `server.py`? | No. Any signed-in user of the PC can change files in `C:\Projects\…` | Move private files to `%LOCALAPPDATA%` |
-| Can Gemini be used on this PC yet? | No. OpenCode lists every Gemini voice model as unavailable | **You:** connect Google in OpenCode (`/connect`) before the first real call |
+| Can Gemini be used on this PC yet? | No. A Gemini key is stored, but the OpenCode workspace policy denies `provider.use` except for `opencode`/`opencode-go`, so the Gemini Live models never become available | **You:** allow Google in OpenCode, or use a workspace without that policy; the bridge now shows OpenCode's real error message |
 
 ## Phase 0: a correct bridge on Windows
 
@@ -288,14 +291,13 @@ supports them yet; 0.2 and 0.4 will show the real pace.
 
 ## Decisions
 
-1. **Who is it for?** *Recommended: you first.* Then Phase 1 can require Python,
-   and packaging waits for Phase 2. If other people will install it soon, move
-   the `.exe` into Phase 1 and budget for code signing, because Windows warns
-   about unsigned downloads.
-2. **Are the tray and push-to-talk required for v1?** *Recommended: no.* Use the
+Resolved 2026-12-16 (recommended choices taken):
+
+1. **Who is it for?** *Decided: you first.* Phase 1 requires Python (the
+   installer records its full path), and packaging waits for Phase 2. If other
+   people will install it soon, move the `.exe` into Phase 1 and budget for code
+   signing, because Windows warns about unsigned downloads.
+2. **Are the tray and push-to-talk required for v1?** *Decided: no.* Use the
    Phase 1 version for a while, then decide on Phase 2.
 3. **May voice open files in the current project folder as well as your home
-   folder?** *Recommended: yes.* Without it, the viewer is useless for projects in
-   `C:\Projects`.
-
-None of these affects steps 0.1 to 0.4, so work can start there.
+   folder?** *Decided: yes.* Implemented in the Windows path rules.
