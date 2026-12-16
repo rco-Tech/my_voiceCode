@@ -13,6 +13,8 @@
     pendingCommands: [],
     checkingAuth: false,
     panelPort: null,
+    micTabId: null,
+    micPending: false,
   }
 
   function defaultBase() {
@@ -222,6 +224,52 @@
     } catch {}
   }
 
+  // The side panel cannot display a microphone permission prompt. Open a
+  // normal extension tab where the prompt works, then resume the call when it
+  // reports success.
+  async function openMicTab() {
+    const url = chrome.runtime.getURL("mic.html")
+    if (state.micTabId !== null && state.micTabId !== undefined) {
+      try {
+        const existing = await chrome.tabs.get(state.micTabId)
+        if (existing) {
+          await chrome.tabs.update(state.micTabId, { active: true })
+          if (existing.windowId !== undefined) {
+            try { await chrome.windows.update(existing.windowId, { focused: true }) } catch {}
+          }
+          return
+        }
+      } catch {}
+      state.micTabId = null
+    }
+    const windowId = await browserWindowId()
+    const props = { url, active: true }
+    if (windowId !== undefined) props.windowId = windowId
+    try {
+      const tab = await chrome.tabs.create(props)
+      if (tab && tab.id !== undefined) state.micTabId = tab.id
+    } catch {}
+  }
+
+  function onMicDenied() {
+    state.micPending = true
+    void openMicTab()
+    return true
+  }
+
+  function onMicGranted() {
+    state.micTabId = null
+    const resume = state.micPending
+    state.micPending = false
+    if (!resume) return
+    if (!state.appReady) {
+      state.pendingCommands.push("mic-granted")
+      return
+    }
+    const callBtn = document.getElementById("call")
+    if (callBtn && !callBtn.disabled) callBtn.click()
+  }
+
   window.VOICE_EXTENSION = {
     get baseUrl() { return state.baseUrl },
     get token() { return state.token },
@@ -233,6 +281,7 @@
       frame.srcdoc = await response.text()
     },
     onUnauthorized() { void handleUnauthorized() },
+    onMicDenied,
     setStatus(text, cls) { sendStatus(text, cls) },
   }
 
@@ -249,6 +298,7 @@
     state.panelPort = port
     port.onMessage.addListener((message) => {
       if (message && message.type === "command") runCommand(message.command)
+      else if (message && message.type === "event" && message.event === "mic-granted") onMicGranted()
     })
     port.onDisconnect.addListener(() => {
       if (state.panelPort === port) state.panelPort = null
@@ -262,6 +312,10 @@
   function runCommand(command) {
     if (!state.appReady) {
       state.pendingCommands.push(command)
+      return
+    }
+    if (command === "mic-granted") {
+      onMicGranted()
       return
     }
     const callBtn = document.getElementById("call")

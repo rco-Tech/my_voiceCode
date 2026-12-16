@@ -82,6 +82,16 @@ chrome.runtime.onConnect.addListener((port) => {
   })
 })
 
+// The microphone permission page runs in a normal tab (the side panel cannot
+// show the browser prompt). Relay its success to every open side panel.
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!message || typeof message !== "object" || message.type !== "mic-granted") return
+  for (const port of panels.values()) {
+    try { port.postMessage({ type: "event", event: "mic-granted" }) } catch {}
+  }
+  try { sendResponse({ ok: true }) } catch {}
+})
+
 chrome.commands.onCommand.addListener(async (command) => {
   if (command !== "toggle-call" && command !== "toggle-mute") return
   let win = null

@@ -68,6 +68,20 @@ Click the toolbar button to open the side panel.
   browser window instead of launching the OS default browser, so the side panel
   stays visible beside them. File links open in the built-in viewer inside the
   side panel.
+- **Microphone permission** — Chromium does not show a microphone prompt inside
+  the side panel, so the first **Call** opens a small tab with an **Allow
+  microphone** button. Click it, choose **Allow** in the browser prompt, and the
+  tab closes while the call resumes automatically in the side panel. The
+  permission is remembered for the extension.
+
+## Voice engines
+
+The extension runs on the same bridge as Windows: it prefers Gemini Live when
+OpenCode lists `gemini-3.8-live` as available, and otherwise uses an available
+allowed GPT-Live model (`gpt-live-1.1`) over WebRTC. GPT-Live does the spoken
+conversation and delegates actions back to the app, which runs the same map,
+URL, file, app, browser-tab and OpenCode tools. Android is unchanged and keeps
+using Gemini.
 
 ## Security
 
@@ -90,5 +104,7 @@ Click the toolbar button to open the side panel.
 - The extension needs the extended bridge auth (`X-Voice-Token`). Update the
   Windows app with `platforms\windows\install.cmd` or pull the repo and restart
   the bridge.
-- Voice calls still depend on OpenCode offering a Gemini Live voice model
-  (`/api/experimental/voice/models`); the extension does not change that.
+- Voice calls need OpenCode to offer a usable voice model (`opencode api get
+  /api/experimental/voice/models`): Gemini Live when allowed, otherwise
+  GPT-Live (`gpt-live-1.1`). If neither is available, OpenCode's workspace
+  provider policy is blocking both.

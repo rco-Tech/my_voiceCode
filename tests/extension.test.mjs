@@ -10,7 +10,7 @@ const backgroundSource = readFileSync(new URL("../platforms/browser-extension/ba
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const same = (actual, expected) => assert.deepEqual(JSON.parse(JSON.stringify(actual)), expected)
 
-function bootExtension({ token = "secret-token", baseUrl = "http://127.0.0.1:8787", cookieToken = null } = {}) {
+function bootExtension({ token = "secret-token", baseUrl = "http://127.0.0.1:8787", cookieToken = null, callButton = null } = {}) {
   const tabs = [
     { id: 1, windowId: 10, active: true, title: "Example domain", url: "https://example.com/" },
     { id: 2, windowId: 10, active: false, title: "OpenCode docs", url: "https://opencode.ai/docs" },
@@ -18,19 +18,23 @@ function bootExtension({ token = "secret-token", baseUrl = "http://127.0.0.1:878
   ]
   const env = {
     tabs, created: [], updated: [], removed: [], reloaded: [], wentBack: [], wentForward: [],
-    windowFocused: [], requests: [], statusMessages: [], portMessages: [], stored: {},
+    windowFocused: [], requests: [], statusMessages: [], portMessages: [], stored: {}, portListeners: [],
     query: async () => tabs.filter((tab) => tab.active),
   }
   const port = {
-    onMessage: { addListener: () => {} },
+    onMessage: { addListener: (fn) => env.portListeners.push(fn) },
     onDisconnect: { addListener: () => {} },
     postMessage: (msg) => env.portMessages.push(msg),
+  }
+  env.portSend = (message) => {
+    for (const fn of env.portListeners) fn(message)
   }
   const chrome = {
     runtime: {
       id: "extension-id",
       connect: () => port,
       getManifest: () => ({ version: "42" }),
+      getURL: (path) => "chrome-extension://extension-id/" + path,
     },
     storage: {
       local: {
@@ -60,7 +64,7 @@ function bootExtension({ token = "secret-token", baseUrl = "http://127.0.0.1:878
   }
   let appendedScript = null
   const document = {
-    getElementById: () => null,
+    getElementById: (id) => (id === "call" ? callButton : null),
     querySelector: () => null,
     createElement: (tag) => ({ tag }),
     body: {
@@ -91,12 +95,13 @@ test("the side panel pairs itself from the bridge cookie in a paired browser pro
 })
 
 test("the background worker toggles the action panel, forwards commands and sets the badge", async () => {
-  const state = { panelBehavior: null, badge: "", title: "", opened: [], connect: [], command: [] }
+  const state = { panelBehavior: null, badge: "", title: "", opened: [], connect: [], command: [], message: [], micResponse: null }
   const chrome = {
     runtime: {
       onInstalled: { addListener: () => {} },
       onStartup: { addListener: () => {} },
       onConnect: { addListener: (fn) => state.connect.push(fn) },
+      onMessage: { addListener: (fn) => state.message.push(fn) },
     },
     sidePanel: {
       setPanelBehavior: async (value) => { state.panelBehavior = value },
@@ -136,6 +141,10 @@ test("the background worker toggles the action panel, forwards commands and sets
 
   await state.command[0]("toggle-mute")
   assert.equal(JSON.stringify(port.sent.at(-1)), JSON.stringify({ type: "command", command: "toggle-mute" }))
+
+  state.message[0]({ type: "mic-granted" }, {}, (response) => { state.micResponse = response })
+  assert.equal(JSON.stringify(port.sent.at(-1)), JSON.stringify({ type: "event", event: "mic-granted" }))
+  assert.equal(state.micResponse.ok, true)
 
   port.disconnect()
   assert.equal(state.badge, "")
@@ -192,6 +201,24 @@ test("extension browser control lists, switches, opens, searches, closes and nav
   await browser({ action: "forward", tab: 2 })
   assert.deepEqual([app.env.reloaded, app.env.wentBack, app.env.wentForward], [[2], [2], [2]])
   await assert.rejects(() => browser({ action: "dance" }), /Unknown browser action/)
+})
+
+test("the mic permission hook opens a normal tab and resumes the call when granted", async () => {
+  const callButton = { disabled: false, clicks: 0, click() { this.clicks++ } }
+  const app = bootExtension({ callButton })
+  await sleep(15)
+  assert.equal(app.window.VOICE_EXTENSION.onMicDenied(new Error("Permission dismissed")), true)
+  await sleep(5)
+  assert.equal(app.env.created.length, 1)
+  assert.equal(app.env.created[0].url, "chrome-extension://extension-id/mic.html")
+  assert.equal(app.env.created[0].active, true)
+  assert.equal(app.env.created[0].windowId, 10)
+  assert.equal(callButton.clicks, 0)
+  app.env.portSend({ type: "event", event: "mic-granted" })
+  assert.equal(callButton.clicks, 1)
+  // A later mic-granted event not tied to this panel does nothing.
+  app.env.portSend({ type: "event", event: "mic-granted" })
+  assert.equal(callButton.clicks, 1)
 })
 
 test("extension viewer fetch and link opening use the bridge URL and token header", async () => {

@@ -44,7 +44,10 @@ def build(out_dir):
         shutil.rmtree(out_dir)
     (out_dir / "icons").mkdir(parents=True)
 
-    for name in ("background.js", "extension-boot.js", "extension.css"):
+    for name in (
+        "background.js", "extension-boot.js", "extension.css",
+        "mic.html", "mic.js", "mic.css",
+    ):
         shutil.copy2(HERE / name, out_dir / name)
     shutil.copy2(WEB / "app.js", out_dir / "app.js")
     shutil.copy2(WEB / "mic-worklet.js", out_dir / "mic-worklet.js")

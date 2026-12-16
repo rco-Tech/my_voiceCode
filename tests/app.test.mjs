@@ -60,8 +60,9 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extensi
   const env = {
     frames: () => el("viewer").children.map((frame) => frame.src),
     back: () => window.history.back(),
-    el, micDelay, micError: null, streams: [], sockets: [], opens: [], requests: [], closeDelay: 5,
-    platform, popup: null, stored: {}, intervals: {}, unauthorized,
+    el, micDelay, micError: null, streams: [], sockets: [], peers: [], channels: [], opens: [], requests: [], closeDelay: 5,
+    platform, popup: null, stored: {}, intervals: {}, unauthorized, voice: null,
+    sessionResponse: null, gptAutoStart: true, micDeniedCalls: 0,
     target: { sessionID: "ses_1", agent: "voice-readonly", directory: "/p/demo" },
     ask: async () => ({ text: "done" }),
   }
@@ -94,6 +95,44 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extensi
     drop(code) { this.readyState = 3; this.onclose({ code, reason: "" }) }
     close(code) { this.readyState = 2; setTimeout(() => this.drop(code), env.closeDelay) }
   }
+  class MediaStream {
+    tracks = []
+    constructor(tracks = []) { this.tracks = [...tracks] }
+    addTrack(track) { this.tracks.push(track) }
+    getTracks() { return this.tracks }
+    getAudioTracks() { return this.tracks }
+  }
+  class RTCPeerConnection {
+    connectionState = "new"; iceGatheringState = "complete"; localDescription = null; remoteDescription = null
+    addedTracks = []; closed = false
+    constructor(options) {
+      this.options = options
+      env.peers.push(this)
+    }
+    async createOffer() { return { type: "offer", sdp: "v=0 test offer" } }
+    async setLocalDescription(description) { this.localDescription = description }
+    async setRemoteDescription(description) {
+      this.remoteDescription = description
+      const channel = this.channels && this.channels[0]
+      if (env.gptAutoStart && channel) {
+        channel.receive({ type: "session.started", session: { id: "live_test", model: "gpt-live-1.1" } })
+      }
+    }
+    addTrack(track, stream) { this.addedTracks.push([track, stream]) }
+    createDataChannel(label) {
+      const channel = {
+        label, readyState: "open", sent: [], onopen: null, onmessage: null, onclose: null, onerror: null,
+        send: (data) => channel.sent.push(JSON.parse(data)),
+        receive: (message) => { if (channel.onmessage) channel.onmessage({ data: JSON.stringify(message) }) },
+        close: () => { channel.readyState = "closed" },
+        drop: () => { channel.readyState = "closed"; if (channel.onclose) channel.onclose() },
+      }
+      this.channels = [channel]
+      env.channels.push(channel)
+      return channel
+    }
+    close() { this.closed = true; this.connectionState = "closed" }
+  }
   const document = Object.assign(new Emitter(), {
     currentScript: { src: "http://127.0.0.1/app.js?v=99" },
     visibilityState: "visible", body: new Element("body"),
@@ -105,7 +144,10 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extensi
     "/health": async () => ({ ok: true, platform: env.platform }),
     "/sessions": async () => env.sessions ?? { sessions: [], chosen: null },
     "/target": async () => { await sleep(1); return env.target }, "/state": () => env.state ?? {}, "/call": () => ({}), "/pair": () => ({}),
-    "/session": () => ({ data: { transport: { type: "websocket", url: "wss://x.invalid/", token: "t" } } }),
+    "/voice": async () => env.voice ?? { engine: "gemini", model: "gemini-3.8-live", transport: "websocket" },
+    "/session": () => env.sessionResponse
+      ? env.sessionResponse()
+      : { data: { transport: { type: "websocket", url: "wss://x.invalid/", token: "t" } } },
     "/permission": () => ({}),
     "/open-file": () => ({ message: "Opened a" }),
     "/ask": (body) => { env.task = env.ask(body); return { job: "j1", version: 1, state: "running", permissions: [] } },
@@ -145,6 +187,7 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extensi
         frame.fire("load")
       },
       onUnauthorized: () => { env.unauthorizedCalls = (env.unauthorizedCalls ?? 0) + 1 },
+      onMicDenied: (error) => { env.micDeniedCalls++ ; env.micDeniedError = error },
       setStatus: (text, cls) => { env.statusUpdates = [...(env.statusUpdates ?? []), [text, cls]] },
     }
     window.VOICE_EXTENSION = ext
@@ -152,7 +195,7 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extensi
   }
   const quick = source.replace("OPEN_WAIT_MS = 2500", "OPEN_WAIT_MS = 100")
   vm.runInNewContext(answerMs ? quick.replace(/ASK_ANSWER_MS = \d+/, "ASK_ANSWER_MS = " + answerMs) : quick, {
-    window, document, location, AudioContext, AudioWorkletNode, WebSocket, URL, URLSearchParams, TextDecoder, setTimeout, clearTimeout,
+    window, document, location, AudioContext, AudioWorkletNode, WebSocket, MediaStream, RTCPeerConnection, URL, URLSearchParams, TextDecoder, setTimeout, clearTimeout,
     setInterval: (fn, ms) => { env.intervals[ms] = fn; return setInterval(fn, ms).unref() }, clearInterval, btoa, atob, encodeURIComponent,
     console: { log() {} }, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
     localStorage: { getItem: (key) => env.stored[key] ?? null, setItem: (key, value) => { env.stored[key] = value }, removeItem: (key) => { delete env.stored[key] } },
@@ -182,6 +225,8 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extensi
   env.openMics = () => env.streams.filter((stream) => stream.track.live).length
   env.openSockets = () => env.sockets.filter((socket) => socket.readyState === 1).length
   env.socket = () => env.sockets.at(-1)
+  env.peer = () => env.peers.at(-1)
+  env.channel = () => env.channels.at(-1)
   env.call = async () => {
     el("call").click()
     for (let i = 0; i < 100; i++) {
@@ -809,6 +854,152 @@ test("a failed task is reported as a failure", async () => {
   app.tool("ask_opencode", { request: "x" })
   await sleep(20)
   assert.deepEqual(app.socket().sent.at(-1).toolResponse.functionResponses[0].response, { error: "wait failed" })
+})
+
+function bootGpt(platform = "windows", extension = {}, answerMs) {
+  const app = boot({ platform, extension, answerMs })
+  app.voice = { engine: "gpt-live", model: "gpt-live-1.1", transport: "webrtc" }
+  app.sessionResponse = () => ({
+    data: {
+      transport: { type: "webrtc", sdp: "v=0 answer" },
+      engine: "gpt-live",
+      model: "gpt-live-1.1",
+    },
+  })
+  return app
+}
+
+test("GPT-Live connects over WebRTC when Gemini is not available", async () => {
+  const app = bootGpt("windows", {})
+  await app.call()
+  assert.equal(app.el("status").textContent, "Listening")
+  assert.equal(app.sockets.length, 0)
+  const session = app.requests.find((r) => r.path === "/session")
+  assert.equal(session.body.engine, "gpt-live")
+  assert.equal(session.body.sdp, "v=0 test offer")
+  assert.equal(session.body.browser, true)
+  const peer = app.peer()
+  assert.equal(peer.options.iceServers[0].urls, "stun:stun.l.google.com:19302")
+  assert.equal(peer.addedTracks.length, 1)
+  assert.equal(peer.addedTracks[0][1], app.streams.at(-1))
+  assert.equal(peer.channels[0].label, "oai-events")
+  assert.equal(peer.remoteDescription.sdp, "v=0 answer")
+  app.el("end").click()
+  await sleep(15)
+  assert.equal(app.openMics(), 0)
+  assert.equal(app.el("status").textContent, "Ready")
+  assert.equal(app.channel().sent.at(-1).type, "session.close")
+  assert.equal(app.peer().closed, true)
+})
+
+test("GPT-Live transcript deltas appear and speaking returns to listening", async () => {
+  const app = bootGpt("windows", {})
+  await app.call()
+  const channel = app.channel()
+  channel.receive({ type: "session.input_transcript.delta", delta: "Hello there", start_ms: 0, end_ms: 500 })
+  channel.receive({ type: "session.output_transcript.delta", delta: " Hi!", start_ms: 800, end_ms: 1000 })
+  assert.match(app.el("transcript").textContent, /Hello there/)
+  assert.match(app.el("transcript").textContent, /Hi!/)
+  assert.equal(app.el("status").textContent, "Speaking")
+  await sleep(1700)
+  assert.equal(app.el("status").textContent, "Listening")
+  app.el("end").click()
+})
+
+test("GPT-Live delegations run maps, browser, URLs and OpenCode requests", async () => {
+  const app = bootGpt("windows", {})
+  await app.call()
+  const channel = app.channel()
+  const heard = (text, start, end) =>
+    channel.receive({ type: "session.input_transcript.delta", delta: text, start_ms: start, end_ms: end })
+  const delegate = (id, offset) =>
+    channel.receive({ type: "session.delegation.created", offset_ms: offset, delegation: { id, type: "delegation", target: "client" } })
+
+  heard("Open Google Maps directions to 1600 Amphitheatre Parkway, Mountain View, California.", 0, 2000)
+  delegate("d1", 2000)
+  await sleep(20)
+  assert.equal(app.openedUrls.length, 1)
+  assert.match(app.openedUrls[0], /google\.com\/maps\/dir\/.*destination=1600%20Amphitheatre%20Parkway%2C%20Mountain%20View%2C%20California/)
+  assert.equal(channel.sent.filter((m) => m.delegation_id === "d1").at(-1).type, "session.commentary.append")
+  assert.match(channel.sent.filter((m) => m.delegation_id === "d1").at(-1).content, /Opened/)
+
+  heard("Search for weather", 5000, 6000)
+  delegate("d2", 6000)
+  await sleep(20)
+  assert.equal(JSON.stringify(app.browserCalls), JSON.stringify([{ action: "search", query: "weather" }]))
+  assert.match(channel.sent.filter((m) => m.delegation_id === "d2").at(-1).content, /Searched for weather/)
+
+  heard("Switch to the OpenCode docs tab", 9000, 10000)
+  delegate("d3", 10000)
+  await sleep(20)
+  assert.equal(JSON.stringify(app.browserCalls.at(-1)), JSON.stringify({ action: "switch", query: "opencode docs" }))
+
+  heard("Open example dot com", 13000, 14000)
+  delegate("d4", 14000)
+  await sleep(20)
+  assert.equal(app.openedUrls.at(-1), "https://example.com")
+
+  heard("What does my project do?", 17000, 18000)
+  delegate("d5", 18000)
+  await sleep(60)
+  assert.deepEqual(app.requests.filter((r) => r.path === "/ask").at(-1).body, {
+    request: "What does my project do", sessionID: "ses_1", agent: "voice-readonly",
+  })
+  assert.equal(channel.sent.filter((m) => m.delegation_id === "d5").at(-1).content, "done")
+  app.el("end").click()
+})
+
+test("GPT-Live reports long tasks and their late results as commentary", async () => {
+  const app = bootGpt("windows", {}, 30)
+  let finish
+  app.ask = () => new Promise((resolve) => { finish = resolve })
+  await app.call()
+  const channel = app.channel()
+  channel.receive({ type: "session.input_transcript.delta", delta: "Explain the architecture of my project", start_ms: 0, end_ms: 1000 })
+  channel.receive({ type: "session.delegation.created", offset_ms: 1000, delegation: { id: "d1", type: "delegation", target: "client" } })
+  await sleep(80)
+  assert.match(channel.sent.filter((m) => m.delegation_id === "d1").at(-1).content, /still working/)
+  finish({ text: "It is a local bridge." })
+  await sleep(25)
+  assert.match(channel.sent.filter((m) => m.delegation_id === "d1").at(-1).content, /It is a local bridge/)
+  app.el("end").click()
+})
+
+test("a dropped GPT-Live connection reconnects with the transcript", async () => {
+  const app = bootGpt("windows", {})
+  await app.call()
+  const first = app.channel()
+  first.receive({ type: "session.input_transcript.delta", delta: "Remember this", start_ms: 0, end_ms: 200 })
+  first.receive({ type: "session.output_transcript.delta", delta: "Got it", start_ms: 400, end_ms: 600 })
+  await sleep(50)
+  first.drop()
+  await sleep(RECONNECT + 80)
+  assert.equal(app.peers.length, 2)
+  const sessions = app.requests.filter((r) => r.path === "/session")
+  assert.equal(sessions.length, 2)
+  assert.match(JSON.stringify(sessions[1].body.turns), /Remember this/)
+  assert.match(JSON.stringify(sessions[1].body.turns), /Got it/)
+  assert.equal(app.el("status").textContent, "Listening")
+  app.el("end").click()
+})
+
+test("the extension asks for mic permission in a tab and resumes when granted", async () => {
+  const app = boot({ platform: "windows", extension: {} })
+  app.micError = Object.assign(new Error("Permission dismissed"), { name: "NotAllowedError" })
+  await app.call()
+  assert.equal(app.el("status").textContent, "Paused")
+  assert.equal(app.micDeniedCalls, 1)
+  assert.match(app.el("error").textContent, /permission needed/i)
+  assert.equal(app.el("call").disabled, false)
+  app.micError = null
+  app.el("call").click()
+  for (let i = 0; i < 50; i++) {
+    await sleep(10)
+    if (app.el("status").textContent === "Listening") break
+  }
+  assert.equal(app.el("status").textContent, "Listening")
+  assert.equal(app.openMics(), 1)
+  app.el("end").click()
 })
 
 test("a permission request is shown in full and answered by tapping", async () => {

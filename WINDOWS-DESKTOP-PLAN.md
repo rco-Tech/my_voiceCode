@@ -8,6 +8,11 @@
 > [Decisions](#decisions).
 > A Chromium side-panel extension was added separately in
 > [`platforms/browser-extension/`](platforms/browser-extension/README.md).
+> Because the OpenCode workspace policy on this PC blocks Gemini, Windows and
+> the extension now fall back to an allowed GPT-Live model (`gpt-live-1.1`)
+> over WebRTC with client delegation handled by the app's tool router; the
+> side panel also opens a one-click microphone permission tab. Android still
+> uses Gemini.
 
 ## Goal
 
@@ -78,7 +83,7 @@ Checked on the dev PC with Python 3.14 and OpenCode 2.5.1.
 | Where is OpenCode's config? | `~\.config\opencode`, as on Android. This PC uses `opencode.jsonc`, not `.json` | Marker files can stay where they are |
 | Is a project normally inside the home folder? | No. This repo is in `C:\Projects`, so the viewer would refuse all of it | Change the allowed folders |
 | Is the pairing token private next to `server.py`? | No. Any signed-in user of the PC can change files in `C:\Projects\…` | Move private files to `%LOCALAPPDATA%` |
-| Can Gemini be used on this PC yet? | No. A Gemini key is stored, but the OpenCode workspace policy denies `provider.use` except for `opencode`/`opencode-go`, so the Gemini Live models never become available | **You:** allow Google in OpenCode, or use a workspace without that policy; the bridge now shows OpenCode's real error message |
+| Can Gemini be used on this PC yet? | No. A Gemini key is stored, but the OpenCode workspace policy denies `provider.use` except for `opencode`/`opencode-go`, so the Gemini Live models never become available | **Resolved for Windows/extension:** fall back to the allowed `gpt-live-1.1` WebRTC model from `/api/experimental/voice/models`; allow Google in OpenCode to use Gemini on Android or when available |
 
 ## Phase 0: a correct bridge on Windows
 

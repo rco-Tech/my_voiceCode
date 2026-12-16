@@ -10,7 +10,7 @@ GEMINI  We're in ~/projects/my_voiceCode.
 
 > **Targeting rule:** `ask_opencode` targets the **sole running** OpenCode session; if there is no single running session, it falls back to the **latest** session. On Windows you can also pick a session from the list in the header; the chosen session stays until you change it. The PWA header shows the current target project and agent — check it before you speak. It refreshes every 30 seconds while the app is visible. Prompts go only to the session shown there, and are refused if its agent has changed.
 
-Realtime **Gemini Live voice** for [OpenCode](https://opencode.ai) on Android/Termux and Windows. The **bridge runs locally on your device** (keys stay in OpenCode's credential store), while the **voice stream and recent transcript context go to Google Gemini Live**. You get a local PWA, a split-screen mini bar on Android, a Start-menu app on Windows, and tools that can drive Google Maps, apps and files, and your active OpenCode chat.
+Realtime **voice** for [OpenCode](https://opencode.ai) on Android/Termux and Windows. Android uses Gemini Live; Windows and the browser extension use Gemini Live when OpenCode offers it, and otherwise fall back to an OpenCode-allowed **GPT-Live** model over WebRTC. The **bridge runs locally on your device** (keys stay in OpenCode's credential store), while audio and recent transcript context go to the selected voice model through OpenCode. You get a local PWA, a split-screen mini bar on Android, a Start-menu app on Windows, and tools that can drive Google Maps, apps and files, and your active OpenCode chat.
 
 <p align="center">
   <img src="shared/web/icons/icon-192.png" width="120" alt="my voiceCode icon" />
@@ -20,7 +20,7 @@ Realtime **Gemini Live voice** for [OpenCode](https://opencode.ai) on Android/Te
 
 ## Features
 
-- **Realtime voice conversation** with Gemini 3.8 Live over a server-brokered WebSocket session.
+- **Realtime voice conversation** with Gemini 3.8 Live when available, or GPT-Live (`gpt-live-1.1`) over a server-brokered WebRTC session on Windows and in the browser extension when Gemini is blocked by OpenCode policy. Android keeps using Gemini.
 - **Installable PWA (installs as my voiceCode)** with a home-screen icon, dark UI, waveform, and a compact split-screen mode.
 - **Windows installer** — installs for the current user (no admin), adds Start-menu shortcuts and a sign-in bridge starter, and uninstalls without leftovers. `voice-web`, `voice-web --pair`, `voice-web --stop` and `voice-web-stop` match the Android commands.
 - **Browser extension (Edge/Chrome side panel)** — the same voice UI stays beside any page, pairs automatically from the browser cookie or a pasted pairing link, shows call state on the toolbar badge, has call/mute shortcuts, can pop out into its own window, opens `open_url`/`open_maps` results in tabs, and adds voice control of browser tabs (`list`, `switch`, `open`, `search`, `close`, `reload`, `back`, `forward`). See [`platforms/browser-extension/`](platforms/browser-extension/README.md).
@@ -34,13 +34,13 @@ Realtime **Gemini Live voice** for [OpenCode](https://opencode.ai) on Android/Te
   - `open_app` — launches an installed app by name (or Android package name). On Windows it uses the Start-menu app list and asks which app you mean when several match.
 - **Notification controls (Android)** — Mute / End from the notification shade while a call runs.
 - **Optional TTS plugin** — OpenCode chat replies can be spoken in the terminal, automatically muted during voice calls (Termux on Android; Windows System.Speech on Windows).
-- **Conversation continuity** — the visible transcript is stored on the device, restored after a reload/restart, and injected into new Gemini sessions after focus loss or a reconnect. A two-tap **Clear** button resets it.
+- **Conversation continuity** — the visible transcript is stored on the device, restored after a reload/restart, and injected into new voice sessions after focus loss or a reconnect. A two-tap **Clear** button resets it.
 - **Tappable links** — URLs in messages are clickable; local file paths get **View file** (shown inside the app) and **Open in app** buttons underneath (built-in `/view` route and Android default app for that file type), and labeled tool and Markdown links also show the full URL underneath as a second tap target.
-- **Local bridge, cloud voice** — the bridge binds to `127.0.0.1` and the Gemini key stays in OpenCode's credential store; microphone audio and the latest transcript context are sent to Google Gemini Live.
+- **Local bridge, cloud voice** — the bridge binds to `127.0.0.1` and provider keys stay in OpenCode's credential store; microphone audio and the latest transcript context are sent to the selected Gemini Live or GPT-Live voice model.
 
 ## User memory
 
-`memory.md` at the project root stores durable local context about the user (name, location, preferences, and other details they share). The voice bridge reads it when creating each new Gemini Live session, and `~/.config/opencode/AGENTS.md` is linked to it so new OpenCode sessions load it as global instructions. The file is intentionally untracked and ignored by Git because it can contain personal details.
+`memory.md` at the project root stores durable local context about the user (name, location, preferences, and other details they share). The voice bridge reads it when creating each new voice session, and `~/.config/opencode/AGENTS.md` is linked to it so new OpenCode sessions load it as global instructions. The file is intentionally untracked and ignored by Git because it can contain personal details.
 
 On Windows, the bridge reads `%LOCALAPPDATA%\my_voiceCode\memory.md`; the installer copies the repository's `memory.md` there when the state folder does not have one yet. If you move the file, update the `VOICE_MEMORY_FILE` setting for the bridge and recreate the `~/.config/opencode/AGENTS.md` symlink.
 
@@ -70,7 +70,7 @@ On Windows, the bridge reads `%LOCALAPPDATA%\my_voiceCode\memory.md`; the instal
 └───────────────────────────────────────────────────────────────────────┘
 ```
 
-The browser talks to Google **directly** for audio; the bridge only mints a single-use ephemeral token through OpenCode. No Gemini API key is stored in the web app.
+With Gemini the browser talks to Google **directly** for audio; the bridge only mints a single-use ephemeral token through OpenCode. With GPT-Live the browser exchanges a WebRTC offer/answer through the bridge and OpenCode, using the app's local tool router for client delegation. No voice provider API key is stored in the web app.
 
 ## Requirements
 
@@ -92,7 +92,7 @@ The browser talks to Google **directly** for audio; the bridge only mints a sing
 - **Windows 10 or 11**, Microsoft Edge or Google Chrome.
 - **Python 3.9 or newer** from python.org (the Microsoft Store placeholder is skipped; you can point `VOICE_PYTHON` at a specific `python.exe`).
 - **OpenCode** installed and running (the bridge uses `opencode.exe` directly, never the `.cmd` shim).
-- A **Google Gemini API key** connected in OpenCode.
+- A voice model available through OpenCode: Gemini Live if your OpenCode offers it, otherwise an allowed GPT-Live model (for example `gpt-live-1.1`). Check with `opencode api get /api/experimental/voice/models`.
 - No administrator rights are needed.
 
 ## Quick start
@@ -189,7 +189,7 @@ Then:
 
 | Tool | What it does | Example |
 | --- | --- | --- |
-| `ask_opencode` | Sends a prompt to the active/latest OpenCode session, waits for the reply, returns it to Gemini | “Ask OpenCode what project I’m working on.” |
+| `ask_opencode` | Sends a prompt to the active/latest OpenCode session, waits for the reply, returns it to the voice model | “Ask OpenCode what project I’m working on.” |
 | `open_maps` | Sends a Google Maps driving route to a destination | “Open Google Maps and drive me to Birmingham New Street station.” |
 | `open_url` | Opens an http(s) link in the browser | “Open the BBC website.” |
 | `open_file` | Opens a local file in the default Android app for its file type, or a folder in a file manager | “Open README.md in the default app.” |
@@ -209,7 +209,7 @@ On **Windows**: `open_url` and `open_maps` open in your default browser. `open_a
 
 ## Transcript and continuity
 
-The page stores the visible transcript in `localStorage` (last 120 lines) and restores it after a reload or PWA restart. On every new Gemini session — including auto-reconnect after focus loss — it continues the same Gemini session, with its memory intact. For a new call, or if the old session has expired, the app gives Gemini the latest ~12,000 characters as conversation history.
+The page stores the visible transcript in `localStorage` (last 120 lines) and restores it after a reload or PWA restart. Gemini sessions resume with their memory intact after focus loss or a dropped connection; when resuming is not possible, or on GPT-Live and new calls, the app sends the latest ~12,000 characters as conversation history.
 
 - **Clear** in the header (tap twice) removes the stored transcript and ends an active call, so the next call starts fresh.
 - A full page reload keeps the transcript; Clear starts a new one.
@@ -218,7 +218,7 @@ The page stores the visible transcript in `localStorage` (last 120 lines) and re
 
 ## Audio
 
-- Use the in-page **volume slider**. It uses a perceptual curve: 5% ≈ −26 dB (gain 0.05), 50% = 5× (the default), 100% = 10×. It controls Gemini playback directly and is remembered.
+- Use the in-page **volume slider**. It uses a perceptual curve: 5% ≈ −26 dB (gain 0.05), 50% = 5× (the default), 100% = 10×. It controls voice playback directly and is remembered.
 - Hardware volume keys control Android streams; the call stream can be low and Termux cannot change it. Use the **Test sound** button and raise the volume while it plays.
 - In split-screen/reconnects, Chrome may pause mic capture after a tab switch; the page shows **Paused — tap the page or Call to resume** and auto-resumes when visible.
 
@@ -263,12 +263,12 @@ opencode api post /api/location/reload
 
 - The bridge binds to **127.0.0.1**; it is not reachable from other devices.
 - **Pairing:** other apps on the phone can also reach `127.0.0.1`, so the bridge only answers paired browsers. `voice-web` pairs the browser it opens using a random token in `~/.local/share/opencode-voice/bridge-token`, which the browser keeps as an `HttpOnly`, `SameSite=Strict` cookie. Keep the token and pairing link private. To unpair every browser, delete `bridge-token` and run `voice-web` again. Requests from other websites or hostnames are refused.
-- **User memory:** if `memory.md` exists, up to 6,000 characters of it are sent to Gemini with each new session.
+- **User memory:** if `memory.md` exists, up to 6,000 characters of it are sent to the voice model with each new session.
 - The local `/view` route renders files and folder listings only inside the Termux home folder (paths are resolved and checked, previews are capped at 2 MB, and HTML is escaped). Its **Open in default app** button and `POST /open-file` hand validated files to `termux-open` with the appropriate MIME type.
-- **Cloud voice:** microphone audio is sent to Google Gemini Live. On every new session/reconnect, the latest ~12,000 characters of the visible transcript may also be sent to Gemini as history. Clear in the header starts a new transcript.
-- Gemini keys stay in OpenCode's credential store; the bridge requests **single-use ephemeral tokens** for each call. No API keys, tokens, logs, PIDs, or caches are committed (`.gitignore`).
+- **Cloud voice:** microphone audio is sent to the selected voice model (Google Gemini Live, or GPT-Live through OpenCode). On every new session/reconnect, the latest ~12,000 characters of the visible transcript may also be sent as conversation history. Clear in the header starts a new transcript.
+- Voice provider keys stay in OpenCode's credential store; for Gemini the bridge requests **single-use ephemeral tokens** for each call, and for GPT-Live it brokers the WebRTC session through OpenCode without exposing credentials to the page. No API keys, tokens, logs, PIDs, or caches are committed (`.gitignore`).
 - `ask_opencode` sends prompts to your **sole running** OpenCode session, or the **latest** one if there is no single active session. It can edit files or run tools under your OpenCode permissions; the voice assistant is *instructed* to confirm destructive changes — see [Permissions](#permissions).
-- The helper tab and page only talk to localhost and Google's Live endpoint.
+- The helper tab and page only talk to localhost and the selected voice transport; extension origin requests require the pairing token header.
 
 ## Permissions
 
@@ -332,7 +332,7 @@ Tested with **OpenCode v2.2.7** using V2 permission syntax (`agents.<name>.permi
 | Windows: “Found only the OpenCode command shim” | The bridge needs `opencode.exe`, not `opencode.cmd`. Install OpenCode for Windows or set `VOICE_OPENCODE` to the full path of `opencode.exe`. |
 | Windows: app won’t open a file | Only the home folder and the current session’s folder are allowed. Some types are only shown in Explorer by design. |
 | Windows: voice says it can’t find an app | Use its Start-menu name, or answer which of the several matches it asks about. |
-| “Unsupported voice model: gemini-3.8-live” | OpenCode must offer a Gemini Live model (`opencode api get /api/experimental/voice/models`). A stored Gemini key is not enough when the OpenCode account/workspace policy denies `provider.use` for `google` (only `opencode`/`opencode-go` allowed); allow Google in OpenCode or use a workspace without that restriction. |
+| “Unsupported voice model: gemini-3.8-live” | Android needs OpenCode to offer a Gemini Live model (`opencode api get /api/experimental/voice/models`). A stored Gemini key is not enough when the OpenCode account/workspace policy denies `provider.use` for `google` (only `opencode`/`opencode-go` allowed); allow Google in OpenCode or use a workspace without that restriction. On Windows and the extension the app automatically tries an available GPT-Live model instead. |
 
 ## Project layout
 

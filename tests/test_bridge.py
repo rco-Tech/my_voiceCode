@@ -47,6 +47,9 @@ class BridgeTest(unittest.TestCase):
         self.agent = "voice-readonly"
         self.context = [PROMPT, assistant("done")]
         self.history = []
+        self.voice_models = []
+        self.voice_session_requests = []
+        self.voice_session_response = None
         self.platform = bridge.load_platform("android")
         self.platform.configure(self.home)
         for patch in (
@@ -76,6 +79,15 @@ class BridgeTest(unittest.TestCase):
             if path.endswith("/wait"):
                 if self.working and not self.working.wait(timeout=5):
                     raise subprocess.TimeoutExpired(command, timeout)
+            elif path == "/api/experimental/voice/models":
+                data = {"models": self.voice_models}
+            elif path == "/api/experimental/voice/session":
+                self.voice_session_requests.append(json.loads(command[5]))
+                data = (
+                    self.voice_session_response
+                    if self.voice_session_response is not None
+                    else {"transport": {"type": "webrtc", "sdp": "v=0 answer"}}
+                )
             elif path.startswith("/api/permission/request?"):
                 data = self.permissions
             elif path == "/api/session/active":
@@ -544,6 +556,84 @@ class BridgeTest(unittest.TestCase):
         self.assertTrue(any("browser tool" in part["text"] for part in browser["systemInstruction"]["parts"]))
         # The shared template itself is never modified by a browser session.
         self.assertNotIn("browser", names(bridge.SESSION_PAYLOAD["session"]))
+
+    # Voice engines (Gemini and GPT-Live)
+
+    def test_voice_endpoint_picks_an_available_engine(self):
+        status, text, _ = self.request("GET", "/voice")
+        self.assertEqual((status, json.loads(text)["engine"]), (200, "gemini"))
+
+        self.voice_models = [
+            {"model": "gemini-3.8-live", "engine": "gemini-live", "transports": ["websocket"], "available": True},
+            {"model": "gpt-live-1.1", "engine": "openai-live", "transports": ["webrtc"], "available": True},
+        ]
+        self.assertEqual(json.loads(self.request("GET", "/voice")[1])["engine"], "gemini")
+
+        self.voice_models = [
+            {"model": "gemini-3.8-live", "engine": "gemini-live", "transports": ["websocket"], "available": False},
+            {"model": "gpt-realtime-2.1", "engine": "openai-realtime", "transports": ["webrtc"], "available": True},
+            {"model": "gpt-live-1.1", "engine": "openai-live", "transports": ["webrtc"], "available": True},
+        ]
+        choice = json.loads(self.request("GET", "/voice")[1])
+        self.assertEqual(
+            choice,
+            {"engine": "gpt-live", "model": "gpt-live-1.1", "transport": "webrtc"},
+        )
+        self.assertEqual(self.request("GET", "/voice", paired=False)[0], 401)
+
+    def test_gpt_live_payload_and_session_request(self):
+        (self.home / "memory.md").write_text("I like tea.", encoding="utf-8")
+        self.voice_session_response = {"transport": {"type": "webrtc", "sdp": "v=0 answer"}}
+        turns = [
+            {"role": "user", "parts": [{"text": "Hello"}]},
+            {"role": "model", "parts": [{"text": "Hi there"}]},
+        ]
+        status, text, _ = self.request(
+            "POST",
+            "/session",
+            {"engine": "gpt-live", "model": "gpt-live-1.1", "sdp": "v=0 offer", "turns": turns, "browser": True},
+        )
+        self.assertEqual(status, 200)
+        response = json.loads(text)["data"]
+        self.assertEqual(response["transport"], {"type": "webrtc", "sdp": "v=0 answer"})
+        self.assertEqual((response["engine"], response["model"]), ("gpt-live", "gpt-live-1.1"))
+
+        sent = self.voice_session_requests[-1]
+        self.assertEqual(sent["model"], "gpt-live-1.1")
+        self.assertEqual(sent["transport"], {"type": "webrtc", "sdp": "v=0 offer"})
+        session = sent["session"]
+        self.assertEqual(session["delegation"], {"type": "client", "acknowledgement_delay_ms": 800})
+        self.assertEqual(session["audio"], {"output": {"voice": "marin"}})
+        self.assertIn("browser tabs", session["instructions"])
+        self.assertIn("I like tea.", session["instructions"])
+        self.assertEqual(session["input"], [
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Hello"}]},
+            {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Hi there"}]},
+        ])
+
+        # A non-GPT model name is ignored, and an empty offer stays on Gemini.
+        self.request("POST", "/session", {"sdp": "v=0 offer", "model": "gemini-3.8-live"})
+        self.assertEqual(self.voice_session_requests[-1]["model"], "gpt-live-1.1")
+        self.request("POST", "/session", {"history": False})
+        self.assertEqual(self.voice_session_requests[-1]["model"], "gemini-3.8-live")
+        self.assertEqual(self.voice_session_requests[-1]["transport"], {"type": "websocket"})
+
+        # Without the browser extension, browser control is not advertised.
+        payload = bridge.build_gpt_session_payload(browser=False)
+        self.assertNotIn("browser tabs", payload["instructions"])
+        self.assertNotIn("browser", json.dumps(payload).lower())
+
+    def test_gpt_live_history_keeps_newest_turns_within_limits(self):
+        turns = [
+            {"role": "user" if i % 2 == 0 else "model", "parts": [{"text": f"line {i} " + "x" * 300}]}
+            for i in range(60)
+        ]
+        session = bridge.build_gpt_session_payload(turns)
+        self.assertLessEqual(len(session["input"]), 40)
+        self.assertIn("line 59", json.dumps(session["input"]))
+        self.assertNotIn("line 0 ", json.dumps(session["input"]))
+        self.assertEqual(bridge.gpt_live_history([{"role": "user", "parts": [{"text": ""}]}]), [])
+        self.assertEqual(bridge.gpt_live_history("not a list"), [])
 
     def test_new_call_ignores_old_notification_taps(self):
         flag = self.home / ".config/opencode/voice-cmd-end"
