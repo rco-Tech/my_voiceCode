@@ -70,6 +70,12 @@ CHOSEN_FILE = STATE_DIR / "chosen-session"
 COOKIE_NAME = f"voice_bridge_{PORT}"
 COOKIE_MAX_AGE = 400 * 24 * 60 * 60
 LOCAL_HOSTS = {"127.0.0.1", "localhost"}
+EXTENSION_ORIGINS = ("chrome-extension://", "moz-extension://", "safari-web-extension://")
+CORS_HEADERS = {
+    "Access-Control-Allow-Headers": "Content-Type, X-Voice, X-Voice-Token",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Max-Age": "600",
+}
 PUBLIC_PATHS = {
     "/",
     "/index.html",
@@ -222,6 +228,37 @@ TOOLS = [
     }
 ]
 
+BROWSER_TOOL = {
+    "name": "browser",
+    "description": (
+        "Control the user's browser from the my voiceCode extension side panel. "
+        "Actions: list returns the open tabs; open opens an http(s) URL in a new tab; "
+        "search opens a web search for a query; switch activates the tab with the "
+        "given title/URL text or id; close closes the current tab or one matching "
+        "text or id; reload, back and forward act on the current tab or a matching tab."
+    ),
+    "parameters": {
+        "type": "OBJECT",
+        "properties": {
+            "action": {
+                "type": "STRING",
+                "description": "list, open, search, switch, close, reload, back or forward.",
+            },
+            "url": {"type": "STRING", "description": "An http(s) URL for open."},
+            "query": {
+                "type": "STRING",
+                "description": "Search text for search, or tab title/URL text to find a tab.",
+            },
+            "tab": {"type": "INTEGER", "description": "Optional tab id from list."},
+        },
+        "required": ["action"],
+    },
+}
+BROWSER_INSTRUCTION = (
+    "In the browser extension you also have the browser tool: use it to list, switch, "
+    "open, search, close, reload, or go back/forward in the user's browser tabs when asked."
+)
+
 SESSION_PAYLOAD = {
     "model": "gemini-3.8-live",
     "session": {
@@ -285,11 +322,12 @@ def read_user_memory():
     return text[:MAX_MEMORY_CHARS]
 
 
-def build_session_payload(history=False, resume=None):
+def build_session_payload(history=False, resume=None, browser=False):
     """Session setup for Gemini.
 
     history: the app will send the earlier conversation as its first message.
     resume:  handle of a dropped session to continue with its memory intact.
+    browser: the page is the browser extension and can control tabs.
     """
     payload = json.loads(json.dumps(SESSION_PAYLOAD))
     session = payload["session"]
@@ -297,6 +335,9 @@ def build_session_payload(history=False, resume=None):
         session["sessionResumption"] = {"handle": resume}
     elif history:
         session["historyConfig"] = {"initialHistoryInClientContent": True}
+    if browser:
+        session["tools"][0]["functionDeclarations"].append(BROWSER_TOOL)
+        session["systemInstruction"]["parts"].append({"text": BROWSER_INSTRUCTION})
     memory = read_user_memory()
     if memory:
         session["systemInstruction"]["parts"].append(
@@ -1036,6 +1077,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache)
+        for name, value in self._cors_headers().items():
+            self.send_header(name, value)
         for name, value in (headers or {}).items():
             self.send_header(name, value)
         self.end_headers()
@@ -1049,11 +1092,31 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return False
 
+    def _extension_origin(self):
+        origin = self.headers.get("Origin") or ""
+        return origin.startswith(EXTENSION_ORIGINS)
+
+    def _cors_headers(self):
+        # Only extension pages get CORS headers; normal websites still cannot
+        # read bridge responses or send the X-Voice-Token header.
+        if not self._extension_origin():
+            return {}
+        origin = self.headers.get("Origin")
+        return {"Access-Control-Allow-Origin": origin, "Vary": "Origin", **CORS_HEADERS}
+
     def _same_origin(self):
         origin = self.headers.get("Origin")
-        return origin is None or origin == "http://" + (self.headers.get("Host") or "")
+        if origin is None or origin == "http://" + (self.headers.get("Host") or ""):
+            return True
+        return self._extension_origin()
 
     def _paired(self):
+        # Browser extensions use a header instead of the HttpOnly cookie: a
+        # chrome-extension:// page is cross-site, so SameSite=Strict cookies
+        # are not sent with its requests.
+        header_token = self.headers.get("X-Voice-Token")
+        if header_token and token_matches(header_token):
+            return True
         try:
             cookie = SimpleCookie(self.headers.get("Cookie") or "").get(COOKIE_NAME)
         except CookieError:
@@ -1199,6 +1262,12 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send(404, "not found", "text/plain; charset=utf-8")
 
+    def do_OPTIONS(self):
+        if not self._local_host() or not self._extension_origin():
+            self._send(403, json.dumps({"error": "forbidden"}))
+            return
+        self._send(204, b"", "text/plain; charset=utf-8")
+
     def do_POST(self):
         path = self.path.split("?", 1)[0]
         if (
@@ -1227,7 +1296,9 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/session":
-            payload = build_session_payload(bool(body.get("history")), body.get("resume"))
+            payload = build_session_payload(
+                bool(body.get("history")), body.get("resume"), bool(body.get("browser"))
+            )
             try:
                 proc = run_cmd(
                     [

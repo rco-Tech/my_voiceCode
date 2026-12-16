@@ -41,6 +41,9 @@ user `PATH`.
   PowerShell helpers.
 - `opencode/plugins/tts.ts` — optional TTS plugin using Windows System.Speech;
   the reply text is passed on standard input, never on the command line.
+- The installer also builds the Edge/Chrome side-panel extension into
+  `%LOCALAPPDATA%\Programs\my_voiceCode\extension`, ready to load unpacked. See
+  [`../browser-extension/`](../browser-extension/README.md).
 
 Scope and order: [the plan](../../WINDOWS-DESKTOP-PLAN.md). Shared code stays in
 [`shared/`](../../shared/). The tray icon and global push-to-talk are Phase 2

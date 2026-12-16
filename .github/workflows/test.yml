@@ -25,12 +25,14 @@ jobs:
         with:
           node-version: 22
       - name: Check Python syntax
-        run: python -m py_compile shared/bridge/server.py shared/bridge/runner.py platforms/android/bridge_platform.py platforms/windows/bridge_platform.py
+        run: python -m py_compile shared/bridge/server.py shared/bridge/runner.py platforms/android/bridge_platform.py platforms/windows/bridge_platform.py platforms/browser-extension/build.py
       - name: Check JavaScript syntax
         run: |
           node --check shared/web/app.js
           node --check shared/web/mic-worklet.js
           node --check shared/web/sw.js
+          node --check platforms/browser-extension/background.js
+          node --check platforms/browser-extension/extension-boot.js
       - name: Check PowerShell syntax
         if: runner.os == 'Windows'
         shell: pwsh
@@ -50,3 +52,5 @@ jobs:
         run: python -m unittest discover -s tests
       - name: App tests
         run: node tests/app.test.mjs
+      - name: Extension tests
+        run: node tests/extension.test.mjs

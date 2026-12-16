@@ -49,7 +49,7 @@ class Element extends Emitter {
   click() { if (!this.disabled) this.fire("click") }
 }
 
-function boot({ hash = "", micDelay = 0, answerMs, platform = "android" } = {}) {
+function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extension = null, unauthorized = false } = {}) {
   const elements = {}
   const el = (id) => (elements[id] ??= new Element(id))
   Object.assign(el("viewer"), {
@@ -61,7 +61,7 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android" } = {}) 
     frames: () => el("viewer").children.map((frame) => frame.src),
     back: () => window.history.back(),
     el, micDelay, micError: null, streams: [], sockets: [], opens: [], requests: [], closeDelay: 5,
-    platform, popup: null, stored: {}, intervals: {},
+    platform, popup: null, stored: {}, intervals: {}, unauthorized,
     target: { sessionID: "ses_1", agent: "voice-readonly", directory: "/p/demo" },
     ask: async () => ({ text: "done" }),
   }
@@ -126,6 +126,30 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android" } = {}) 
     },
     open: (...args) => { env.opens.push(args); return env.popup }, focus() {},
   })
+  if (extension) {
+    const ext = {
+      baseUrl: extension.baseUrl ?? "http://127.0.0.1:8787",
+      token: extension.token ?? "test-token",
+      isExtension: true,
+      openUrl: async (url) => {
+        env.openedUrls = [...(env.openedUrls ?? []), url]
+        return "Opened in a new tab."
+      },
+      browserControl: async (args) => {
+        env.browserCalls = [...(env.browserCalls ?? []), args]
+        return "Searched for " + args.query + " in a new tab."
+      },
+      loadViewer: async (frame, filePath) => {
+        env.viewerLoads = [...(env.viewerLoads ?? []), filePath]
+        frame.srcdoc = "<!doctype html><body>" + filePath + "</body>"
+        frame.fire("load")
+      },
+      onUnauthorized: () => { env.unauthorizedCalls = (env.unauthorizedCalls ?? 0) + 1 },
+      setStatus: (text, cls) => { env.statusUpdates = [...(env.statusUpdates ?? []), [text, cls]] },
+    }
+    window.VOICE_EXTENSION = ext
+    env.extension = ext
+  }
   const quick = source.replace("OPEN_WAIT_MS = 2500", "OPEN_WAIT_MS = 100")
   vm.runInNewContext(answerMs ? quick.replace(/ASK_ANSWER_MS = \d+/, "ASK_ANSWER_MS = " + answerMs) : quick, {
     window, document, location, AudioContext, AudioWorkletNode, WebSocket, URL, URLSearchParams, TextDecoder, setTimeout, clearTimeout,
@@ -140,10 +164,16 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android" } = {}) 
       env.streams.push(stream)
       return stream
     } } },
-    fetch: async (path, options) => {
+    fetch: async (input, options) => {
+      let path = String(input)
+      const base = "http://127.0.0.1:8787"
+      if (path.startsWith(base)) path = path.slice(base.length) || "/"
       const body = options?.body ? JSON.parse(options.body) : undefined
-      env.requests.push({ path, body, keepalive: options?.keepalive })
+      env.requests.push({ path, url: String(input), body, keepalive: options?.keepalive, headers: options?.headers })
       if (env.offline) throw new TypeError("Failed to fetch")
+      if (env.unauthorized && path !== "/health" && path !== "/pair") {
+        return { ok: false, status: 401, json: async () => ({ error: "not paired" }) }
+      }
       const data = await replies[path](body)
       const ok = !data.error || data.state === "failed" // a failed task is still a good answer
       return { ok, status: ok ? 200 : 409, json: async () => data }
@@ -588,6 +618,84 @@ test("Windows paths are recognised in transcripts", async () => {
     buttons[index * 2].click()
     assert.equal(app.frames().at(-1), "/view?path=" + encodeURIComponent(expected[index]))
   }
+})
+
+test("the extension mode calls the bridge URL with the pairing token header", async () => {
+  const app = boot({ platform: "windows", extension: { baseUrl: "http://127.0.0.1:8787", token: "secret-token" } })
+  await app.call()
+  await sleep(10)
+  const expected = ["/health", "/target", "/session", "/call"]
+  for (const path of expected) {
+    const request = app.requests.find((r) => r.path === path)
+    assert.ok(request, path)
+    assert.ok(request.url.startsWith("http://127.0.0.1:8787/"), request.url)
+    assert.equal(request.headers["X-Voice-Token"], "secret-token", path)
+  }
+  assert.equal(app.requests.find((r) => r.path === "/session").headers["X-Voice"], "1")
+  assert.ok(app.statusUpdates.some(([text, cls]) => text === "Listening" && cls === "live"))
+  app.el("end").click()
+  await sleep(10)
+})
+
+test("the extension opens links and maps in browser tabs, not the OS browser", async () => {
+  const app = boot({ platform: "windows", extension: {} })
+  await app.call()
+  app.tool("open_url", { url: "https://example.com" })
+  await sleep(20)
+  assert.deepEqual(app.openedUrls, ["https://example.com"])
+  assert.equal(app.requests.some((r) => r.path === "/open-url"), false)
+  assert.equal(app.opens.length, 0)
+  assert.match(app.socket().sent.at(-1).toolResponse.functionResponses[0].response.result, /new tab/)
+  app.tool("open_maps", { destination: "Birmingham New Street" })
+  await sleep(20)
+  assert.equal(app.openedUrls.length, 2)
+  assert.match(app.openedUrls[1], /destination=Birmingham%20New%20Street/)
+  assert.equal(app.requests.some((r) => r.path === "/open-maps"), false)
+})
+
+test("the extension asks for the browser tool and runs it through its hook", async () => {
+  const app = boot({ platform: "windows", extension: {} })
+  await app.call()
+  assert.deepEqual(app.requests.find((r) => r.path === "/session").body, { history: false, browser: true })
+  app.tool("browser", { action: "search", query: "weather" })
+  await sleep(20)
+  assert.equal(JSON.stringify(app.browserCalls), JSON.stringify([{ action: "search", query: "weather" }]))
+  const response = app.socket().sent.at(-1).toolResponse.functionResponses[0].response
+  assert.equal(response.result, "Searched for weather in a new tab.")
+  assert.match(app.el("transcript").textContent, /Browser: search weather/)
+})
+
+test("the extension file viewer fetches through the token-aware hook", async () => {
+  const app = boot({ platform: "windows", extension: {} })
+  await app.call()
+  app.socket().receive({ serverContent: { outputTranscription: { text: "See ~/a/b.md now" } } })
+  const [view] = app.el("transcript").querySelectorAll(".file-link")
+  view.click()
+  await sleep(10)
+  assert.equal(app.el("viewer").open, true)
+  assert.deepEqual(app.viewerLoads, ["~/a/b.md"])
+  const frame = app.el("viewer").children[0]
+  assert.match(frame.srcdoc, /~\/a\/b\.md/)
+  let click
+  frame.contentDocument = { addEventListener: (_name, fn) => { click = fn } }
+  frame.contentWindow = { location: { replace() { throw new Error("should not navigate the iframe") } } }
+  frame.fire("load")
+  click({ target: { closest: () => ({ href: "http://127.0.0.1:8787/view?path=~/c.txt" }) }, preventDefault() {} })
+  await sleep(10)
+  assert.deepEqual(app.viewerLoads, ["~/a/b.md", "~/c.txt"])
+  click({ target: { closest: () => ({ href: "http://127.0.0.1:8787/open-file?path=~/x" }) }, preventDefault() {} })
+  await sleep(20)
+  const open = app.requests.filter((r) => r.path === "/open-file").at(-1)
+  assert.deepEqual(open.body, { path: "~/x" })
+  assert.equal(open.headers["X-Voice-Token"], "test-token")
+})
+
+test("the extension asks to pair again when the bridge returns 401", async () => {
+  const app = boot({ platform: "windows", extension: {}, unauthorized: true })
+  await sleep(30)
+  assert.ok(app.unauthorizedCalls >= 1)
+  const target = app.requests.find((r) => r.path === "/target")
+  assert.equal(target.headers["X-Voice-Token"], "test-token")
 })
 
 test("service worker handles only the app shell", () => {

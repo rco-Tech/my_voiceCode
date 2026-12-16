@@ -7,6 +7,7 @@ One folder per operating system. Code that is the same everywhere lives in
 | --- | --- |
 | [`android/`](android/) | Working. Installed with `./install.sh` from the top level, which runs `android/install.sh`. |
 | [`windows/`](windows/) | Working (plan Phases 0 and 1): bridge module, installer, commands and uninstaller. Desktop shell (tray/push-to-talk) not built yet. See the [plan](../WINDOWS-DESKTOP-PLAN.md). |
+| [`browser-extension/`](browser-extension/) | Working: Edge/Chrome side-panel extension with pairing, shortcuts and voice browser-tab control. |
 | [`linux/`](linux/) | Planned. |
 | [`macos/`](macos/) | Planned. |
 
