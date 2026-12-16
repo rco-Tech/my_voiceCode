@@ -236,7 +236,7 @@ try {
   $ttsStatus = "not installed (add it with install.cmd --tts)"
   if ($options.Tts -or (Test-Path -LiteralPath $pluginDest)) {
     New-Item -ItemType Directory -Path (Split-Path -Parent $pluginDest) -Force | Out-Null
-    if ((Test-Path -LiteralPath $pluginDest) -and ((Get-FileHash -LiteralPath $pluginDest).Hash -ne (Get-FileHash -LiteralPath $ourPlugin).Hash)) {
+    if ((Test-Path -LiteralPath $pluginDest) -and ((Get-FileSha256 -Path $pluginDest) -ne (Get-FileSha256 -Path $ourPlugin))) {
       $backup = $pluginDest + ".bak." + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
       Copy-Item -LiteralPath $pluginDest -Destination $backup -Force
       Write-Output ("Backed up the existing TTS plugin to {0}" -f $backup)

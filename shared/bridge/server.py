@@ -497,6 +497,25 @@ def current_target():
     return describe_session(info, switches[0])
 
 
+def api_error_detail(proc):
+    """The useful part of a failed OpenCode CLI call.
+
+    The CLI prints a JSON message on stdout (for example an invalid model)
+    and a short HTTP status on stderr, so stdout is preferred when it is JSON.
+    """
+    out = (proc.stdout or "").strip()
+    if out:
+        try:
+            parsed = json.loads(out)
+            if isinstance(parsed, dict):
+                message = parsed.get("message")
+                if isinstance(message, str) and message.strip():
+                    return message.strip()[:800]
+        except Exception:  # noqa: BLE001
+            pass
+    return (proc.stderr or out or "opencode api failed").strip()[-800:]
+
+
 def api_post(path, payload, timeout=30):
     try:
         proc = run_cmd([opencode(), "api", "post", path, "--data", json.dumps(payload)], timeout)
@@ -507,8 +526,7 @@ def api_post(path, payload, timeout=30):
     except Exception as error:  # noqa: BLE001
         return None, str(error)
     if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "opencode api failed").strip()
-        return None, detail[-800:]
+        return None, api_error_detail(proc)
     out = (proc.stdout or "").strip()
     if not out:
         return {}, None
@@ -1232,8 +1250,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             out = (proc.stdout or "").strip()
             if proc.returncode != 0:
-                detail = (proc.stderr or out or "opencode api failed").strip()
-                self._send(502, json.dumps({"error": detail[-1000:]}))
+                self._send(502, json.dumps({"error": api_error_detail(proc)}))
                 return
             try:
                 parsed = json.loads(out)

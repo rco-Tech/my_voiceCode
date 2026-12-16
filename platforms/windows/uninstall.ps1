@@ -48,7 +48,7 @@ try {
   $ourPlugin = Join-Path $installDir "tts-plugin.ts"
   if ((Test-Path -LiteralPath $plugin) -and (Test-Path -LiteralPath $ourPlugin)) {
     try {
-      if ((Get-FileHash -LiteralPath $plugin).Hash -eq (Get-FileHash -LiteralPath $ourPlugin).Hash) {
+      if ((Get-FileSha256 -Path $plugin) -eq (Get-FileSha256 -Path $ourPlugin)) {
         Remove-Item -LiteralPath $plugin -Force -ErrorAction SilentlyContinue
       }
     } catch {}

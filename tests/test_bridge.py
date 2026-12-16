@@ -530,6 +530,16 @@ class BridgeTest(unittest.TestCase):
         self.assertIn("too long", error)
         self.assertIn("Nothing was sent", error)
 
+    def test_api_errors_prefer_the_json_message_on_stdout(self):
+        failed = subprocess.CompletedProcess(
+            ["opencode"], 1,
+            json.dumps({"message": "Unsupported voice model: gemini-3.8-live."}),
+            "HTTP 400 Bad Request",
+        )
+        self.assertEqual(bridge.api_error_detail(failed), "Unsupported voice model: gemini-3.8-live.")
+        plain = subprocess.CompletedProcess(["opencode"], 1, "", "boom")
+        self.assertEqual(bridge.api_error_detail(plain), "boom")
+
     def test_unpaired_errors_use_the_android_wording(self):
         status, text, _ = self.request("GET", "/target", paired=False)
         self.assertEqual((status, json.loads(text)["error"]), (401, self.platform.NOT_PAIRED))

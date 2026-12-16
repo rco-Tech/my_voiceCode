@@ -6,6 +6,21 @@ function Get-StateDir {
   return (Join-Path $base "my_voiceCode")
 }
 
+function Get-FileSha256 {
+  param([string]$Path)
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  try {
+    $stream = [System.IO.File]::OpenRead($Path)
+    try {
+      return ([System.BitConverter]::ToString($sha.ComputeHash($stream))).Replace("-", "")
+    } finally {
+      $stream.Dispose()
+    }
+  } finally {
+    $sha.Dispose()
+  }
+}
+
 function Get-DesktopDir {
   if ($env:VOICE_DESKTOP_DIR) { return $env:VOICE_DESKTOP_DIR }
   return [Environment]::GetFolderPath("Desktop")
