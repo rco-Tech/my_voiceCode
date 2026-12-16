@@ -161,6 +161,9 @@ class WindowsInstallTest(unittest.TestCase):
             (self.install_dir / "tts-plugin.ts").read_bytes(),
         )
         self.assertTrue(self.state_dir.is_dir())
+        self.assertTrue((self.install_dir / "extension" / "manifest.json").is_file())
+        self.assertTrue((self.install_dir / "extension" / "sidepanel.html").is_file())
+        self.assertTrue((self.install_dir / "extension" / "app.js").is_file())
 
     def test_installer_options_and_tts_backup(self):
         code, output = self.install("--no-desktop", "--no-startup", "--no-path", "--quiet")
@@ -171,6 +174,7 @@ class WindowsInstallTest(unittest.TestCase):
         self.assertFalse(self.plugin.exists())
         # No OpenCode config existed, so the example is written as opencode.json.
         self.assertTrue((self.config_dir / "opencode.json").is_file())
+        self.assertTrue((self.install_dir / "extension" / "manifest.json").is_file())
 
         # A different existing plugin is backed up before being replaced.
         self.config_dir.mkdir(parents=True, exist_ok=True)

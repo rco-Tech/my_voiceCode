@@ -11,6 +11,20 @@
   const OPEN_WAIT_MS = 2500
   const OPEN_BLOCKED = "Android did not let Termux open another app. In Android Settings, open Apps → Termux → Appear on top, turn it on, then try again."
 
+  // Set by the browser-extension side panel before app.js loads. Null in the
+  // normal PWA (Android and Windows).
+  const EXT = window.VOICE_EXTENSION || null
+  const apiUrl = (path) => (EXT && EXT.baseUrl ? EXT.baseUrl + path : path)
+  async function apiFetch(path, options = {}) {
+    const headers = { ...(options.headers || {}) }
+    if (EXT && EXT.token) headers["X-Voice-Token"] = EXT.token
+    const init = { ...options, headers }
+    if (EXT) init.credentials = "omit"
+    const response = await fetch(apiUrl(path), init)
+    if (response.status === 401 && EXT && EXT.onUnauthorized) EXT.onUnauthorized()
+    return response
+  }
+
   const VERSION = new URL(document.currentScript.src).searchParams.get("v")
   document.getElementById("version").textContent = "v" + VERSION
 
@@ -52,7 +66,7 @@
     else if (/Windows/i.test(navigator.userAgent || "")) platform = "windows"
   } catch {}
   isWindows = platform === "windows"
-  const platformReady = fetch("/health")
+  const platformReady = apiFetch("/health")
     .then((response) => (response.ok ? response.json() : {}))
     .then((info) => {
       if (info.platform) platform = String(info.platform)
@@ -160,6 +174,9 @@
   function setStatus(text, cls) {
     statusEl.textContent = text
     statusEl.className = "status" + (cls ? " " + cls : "")
+    if (EXT && EXT.setStatus) {
+      try { EXT.setStatus(text, cls || "") } catch {}
+    }
   }
 
   function setIdleStatus() {
@@ -228,7 +245,8 @@
     try {
       const { hostname, port, pathname, searchParams } = new URL(url)
       const local = hostname === "127.0.0.1" || hostname === "localhost"
-      return local && port === location.port && pathname === "/view" ? searchParams.get("path") : null
+      const currentPort = EXT ? new URL(EXT.baseUrl).port : location.port
+      return local && port === currentPort && pathname === "/view" ? searchParams.get("path") : null
     } catch {
       return null
     }
@@ -241,20 +259,33 @@
     const frame = document.createElement("iframe")
     viewerFrame = frame
     frame.title = "File"
-    frame.src = "/view?path=" + encodeURIComponent(filePath)
+    const showErrorInViewer = (error) => {
+      viewerEl.close() // the message is shown behind it
+      showError(error.message || String(error))
+    }
+    if (!EXT?.loadViewer) frame.src = "/view?path=" + encodeURIComponent(filePath)
     frame.addEventListener("load", () => {
       frame.contentDocument?.addEventListener("click", (event) => {
         const link = event.target.closest("a[href]")
         if (!link) return
         event.preventDefault()
         const target = new URL(link.href)
-        if (target.pathname !== "/open-file") return frame.contentWindow.location.replace(link.href)
-        openInApp(target.searchParams.get("path")).catch((error) => {
-          viewerEl.close() // the message is shown behind it
-          showError(error.message || String(error))
-        })
+        if (target.pathname === "/open-file") {
+          openInApp(target.searchParams.get("path")).catch(showErrorInViewer)
+          return
+        }
+        if (EXT?.loadViewer) {
+          // The extension page fetches with its token header and fills the
+          // frame with srcdoc instead of navigating the iframe.
+          Promise.resolve(EXT.loadViewer(frame, target.searchParams.get("path"))).catch(showErrorInViewer)
+          return
+        }
+        frame.contentWindow.location.replace(link.href)
       })
     })
+    if (EXT?.loadViewer) {
+      Promise.resolve(EXT.loadViewer(frame, filePath)).catch(showErrorInViewer)
+    }
     viewerEl.appendChild(frame)
     if (viewerEl.open) return
     viewerEl.showModal()
@@ -531,7 +562,7 @@
   }
 
   async function bridge(path, body, { keepalive = false } = {}) {
-    const response = await fetch(path, {
+    const response = await apiFetch(path, {
       method: "POST",
       keepalive, // lets the request finish after the page has closed
       headers: { "Content-Type": "application/json", "X-Voice": "1" },
@@ -578,21 +609,32 @@
         dbg("open_maps: " + destination)
         let opened = false
         let detail = ""
-        try {
-          const data = await bridge("/open-maps", { destination })
-          opened = true
-          detail = data.message || ""
-        } catch (error) {
-          detail = error.message || String(error)
-          dbg("open_maps error " + detail)
-        }
-        if (!opened && routeWindow && !routeWindow.closed) {
+        if (EXT && EXT.openUrl) {
           try {
-            routeWindow.location.href = url
+            await EXT.openUrl(url)
             opened = true
-            detail = "Opened the route"
+            detail = "Opened the route in a new tab."
           } catch (error) {
-            dbg("helper navigation failed " + (error.message || error))
+            detail = error.message || String(error)
+            dbg("open_maps error " + detail)
+          }
+        } else {
+          try {
+            const data = await bridge("/open-maps", { destination })
+            opened = true
+            detail = data.message || ""
+          } catch (error) {
+            detail = error.message || String(error)
+            dbg("open_maps error " + detail)
+          }
+          if (!opened && routeWindow && !routeWindow.closed) {
+            try {
+              routeWindow.location.href = url
+              opened = true
+              detail = "Opened the route"
+            } catch (error) {
+              dbg("helper navigation failed " + (error.message || error))
+            }
           }
         }
         return {
@@ -618,7 +660,18 @@
         }
         let opened = false
         let detail = ""
-        if (isWindows) {
+        if (EXT && EXT.openUrl) {
+          // The extension opens links as a new browser tab, keeping the side
+          // panel in place.
+          try {
+            await EXT.openUrl(url)
+            opened = true
+            detail = "Opened in a new tab."
+          } catch (error) {
+            detail = error.message || String(error)
+            dbg("open_url error " + detail)
+          }
+        } else if (isWindows) {
           // Windows opens links through the bridge in the default browser.
           try {
             const data = await bridge("/open-url", { url })
@@ -688,6 +741,21 @@
         }
       }
 
+      if (name === "browser") {
+        if (!EXT || !EXT.browserControl) {
+          return { id, name, response: { error: "Browser control is not available here." } }
+        }
+        const described = [args.action, args.url || args.query || args.tab].filter(Boolean).join(" ")
+        addToolLine("Browser: " + described)
+        dbg("browser: " + described)
+        try {
+          return { id, name, response: { result: String(await EXT.browserControl(args)) } }
+        } catch (error) {
+          dbg("browser error " + (error.message || error))
+          return { id, name, response: { error: error.message || String(error) } }
+        }
+      }
+
       if (name === "open_app") {
         const app = String(args.app || "").trim()
         if (!app) return { id, name, response: { error: "No app specified" } }
@@ -740,7 +808,7 @@
     while (job.state === "running") {
       if (showApprovals(job)) onApproval()
       try {
-        const res = await fetch("/ask?job=" + encodeURIComponent(job.job) + "&seen=" + job.version)
+        const res = await apiFetch("/ask?job=" + encodeURIComponent(job.job) + "&seen=" + job.version)
         const news = await res.json()
         if (res.status === 404 || res.status === 401) throw Object.assign(new Error(news.error), { final: true })
         if (!res.ok) throw new Error(news.error || "HTTP " + res.status)
@@ -1150,7 +1218,7 @@
   async function pollCommands() {
     if (!wantCall) return
     try {
-      const res = await fetch("/state")
+      const res = await apiFetch("/state")
       if (!res.ok || !wantCall) return
       const state = await res.json()
       if (state.end) {
@@ -1282,7 +1350,10 @@
       const handle = resumeHandle
       history = handle ? [] : buildHistory()
       dbg(handle ? "resuming the Gemini session" : "history " + history.length + " turns")
-      const payload = await bridge("/session", handle ? { resume: handle } : { history: history.length > 0 })
+      const sessionRequest = handle
+        ? { resume: handle }
+        : { history: history.length > 0, ...(EXT && EXT.browserControl ? { browser: true } : {}) }
+      const payload = await bridge("/session", sessionRequest)
       if (!live()) return
       const transport = payload.data && payload.data.transport
       if (!transport || !transport.url || !transport.token) throw new Error("Bad session response")
@@ -1565,7 +1636,7 @@
     await platformReady
     if (!isWindows) return
     try {
-      const res = await fetch("/sessions")
+      const res = await apiFetch("/sessions")
       if (!res.ok) return
       const data = await res.json()
       const list = Array.isArray(data.sessions) ? data.sessions : []
@@ -1606,7 +1677,7 @@
     if (!targetEl) return
     await platformReady
     try {
-      const res = await fetch("/target")
+      const res = await apiFetch("/target")
       if (res.status === 401) {
         target = null
         targetEl.textContent = isWindows
@@ -1656,7 +1727,7 @@
     if (document.visibilityState === "hidden") saveTranscript()
   })
 
-  if ("serviceWorker" in navigator) {
+  if (!EXT && "serviceWorker" in navigator) {
     window.addEventListener("load", () => {
       navigator.serviceWorker.register("/sw.js?v=" + VERSION).catch(() => {})
     })

@@ -1,3 +1,6 @@
+# Generated browser extension build (run platforms/browser-extension/build.py)
+platforms/browser-extension/dist/
+
 # Runtime state
 server.log
 server.pid

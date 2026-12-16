@@ -23,6 +23,7 @@ Realtime **Gemini Live voice** for [OpenCode](https://opencode.ai) on Android/Te
 - **Realtime voice conversation** with Gemini 3.8 Live over a server-brokered WebSocket session.
 - **Installable PWA (installs as my voiceCode)** with a home-screen icon, dark UI, waveform, and a compact split-screen mode.
 - **Windows installer** — installs for the current user (no admin), adds Start-menu shortcuts and a sign-in bridge starter, and uninstalls without leftovers. `voice-web`, `voice-web --pair`, `voice-web --stop` and `voice-web-stop` match the Android commands.
+- **Browser extension (Edge/Chrome side panel)** — the same voice UI stays beside any page, pairs automatically from the browser cookie or a pasted pairing link, shows call state on the toolbar badge, has call/mute shortcuts, can pop out into its own window, opens `open_url`/`open_maps` results in tabs, and adds voice control of browser tabs (`list`, `switch`, `open`, `search`, `close`, `reload`, `back`, `forward`). See [`platforms/browser-extension/`](platforms/browser-extension/README.md).
 - **Session picker (Windows)** — the header lists OpenCode sessions and remembers the one you choose; the agent-change check still applies.
 - **Split-screen friendly**: a fixed mini bar (`Call · wave · Mute · End`) survives Samsung split-screen; the transcript auto-scrolls and stays scrollable.
 - **Voice tools**
@@ -123,6 +124,21 @@ Then:
 3. Install the PWA from Edge/Chrome (*Apps* → *Install this site as an app*) so it has its own window and icon.
 4. Pick the OpenCode session from the list in the header when you have more than one project open.
 5. Uninstall from the Start menu (**Uninstall my voiceCode**) or by running `uninstall.cmd` in the app folder; the uninstaller removes the app, state, shortcuts, the PATH entry and our TTS plugin (your own OpenCode config is left alone).
+
+### Edge / Chrome side panel extension
+
+```powershell
+python platforms\browser-extension\build.py
+```
+
+Open `edge://extensions` or `chrome://extensions`, enable **Developer mode**,
+click **Load unpacked** and choose `platforms/browser-extension/dist` (the
+Windows installer also builds a copy into `%LOCALAPPDATA%\Programs\my_voiceCode\extension`).
+Click the pinned **my voiceCode** toolbar icon to open the side panel. It pairs
+itself from a paired browser tab's cookie, or paste the link from
+`voice-web --pair`. `Alt+Shift+V` starts/ends a call, `Alt+Shift+M` toggles mute;
+**↗** opens the app in its own window. Full details:
+[`platforms/browser-extension/README.md`](platforms/browser-extension/README.md).
 
 On a phone:
 
@@ -331,6 +347,8 @@ my_voiceCode/
 │   ├── android/                 # Termux install.sh, scripts/, OpenCode TTS plugin
 │   ├── windows/                 # install.cmd/ps1, uninstall, voice-web commands,
 │   │                            #   bridge_platform.py, OpenCode TTS plugin
+│   ├── browser-extension/       # Edge/Chrome side panel (MV3): manifest,
+│   │                            #   background worker, boot/pairing, build.py
 │   ├── linux/                   # planned
 │   └── macos/                   # planned
 ├── docs/                        # GitHub Pages landing page (must stay at the root)
@@ -365,6 +383,7 @@ node --check shared/web/app.js
 # run on Windows only and use a throwaway profile)
 python -m unittest discover -s tests
 node tests/app.test.mjs
+node tests/extension.test.mjs
 
 # run from the repo on an alternate port
 VOICE_PORT=8788 python shared/bridge/server.py

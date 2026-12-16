@@ -6,6 +6,8 @@
 > **Phase 2** (tray and global push-to-talk) is deferred until Phase 1 has been
 > used for a while; Phase 3 extras remain optional. Decisions: see
 > [Decisions](#decisions).
+> A Chromium side-panel extension was added separately in
+> [`platforms/browser-extension/`](platforms/browser-extension/README.md).
 
 ## Goal
 

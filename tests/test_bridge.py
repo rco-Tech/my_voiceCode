@@ -206,6 +206,63 @@ class BridgeTest(unittest.TestCase):
         status, _, _ = self.request("GET", "/target", paired=False, Cookie=cookie.split(";")[0])
         self.assertEqual(status, 200)
 
+    def test_extension_origin_pairs_and_uses_header_token(self):
+        origin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
+        token = bridge.load_token()
+        status, _, response = self.request("POST", "/pair", {"token": token}, paired=False, Origin=origin)
+        self.assertEqual(status, 200)
+        self.assertEqual(response.getheader("Access-Control-Allow-Origin"), origin)
+
+        status, text, response = self.request("GET", "/target", paired=False, Origin=origin, X_Voice_Token=token)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(text)["sessionID"], "ses_1")
+        self.assertEqual(response.getheader("Access-Control-Allow-Origin"), origin)
+        self.assertIn("X-Voice-Token", response.getheader("Access-Control-Allow-Headers"))
+        self.assertIsNone(response.getheader("Set-Cookie"))
+
+        self.assertEqual(
+            self.request("GET", "/target", paired=False, Origin=origin, X_Voice_Token="wrong")[0], 401
+        )
+        status, _, response = self.request(
+            "POST", "/target", {"sessionID": None}, paired=False, Origin=origin, X_Voice_Token=token
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(response.getheader("Access-Control-Allow-Origin"), origin)
+
+        (self.home / "note.txt").write_text("hello from viewer")
+        import urllib.parse
+        path = urllib.parse.quote((self.home / "note.txt").as_posix())
+        status, text, _ = self.request(
+            "GET", f"/view?path={path}", paired=False, Origin=origin, X_Voice_Token=token
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("hello from viewer", text)
+
+        # A normal website cannot post, and does not get CORS headers.
+        status, _, _ = self.request(
+            "POST", "/target", {"sessionID": None}, paired=False,
+            Origin="https://evil.example", X_Voice_Token=token,
+        )
+        self.assertEqual(status, 403)
+        status, _, response = self.request("GET", "/health", paired=False, Origin="https://evil.example")
+        self.assertEqual(status, 200)
+        self.assertIsNone(response.getheader("Access-Control-Allow-Origin"))
+
+    def test_extension_preflight_is_allowed_only_for_extension_origins(self):
+        origin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
+        status, _, response = self.request("OPTIONS", "/target", paired=False, Origin=origin)
+        self.assertEqual(status, 204)
+        self.assertEqual(response.getheader("Access-Control-Allow-Origin"), origin)
+        headers = response.getheader("Access-Control-Allow-Headers")
+        self.assertIn("X-Voice-Token", headers)
+        self.assertIn("POST", response.getheader("Access-Control-Allow-Methods"))
+        self.assertEqual(
+            self.request("OPTIONS", "/target", paired=False, Origin="https://evil.example")[0], 403
+        )
+        self.assertEqual(
+            self.request("OPTIONS", "/target", paired=False, Origin=origin, Host="evil.example")[0], 403
+        )
+
     def test_foreign_host_and_origin_are_refused_even_when_paired(self):
         self.assertEqual(self.request("GET", "/target", Host="evil.example:8787")[0], 403)
         self.assertEqual(self.request("GET", "/", Host="evil.example")[0], 403)
@@ -479,6 +536,14 @@ class BridgeTest(unittest.TestCase):
         resumed = bridge.build_session_payload(history=True, resume="abc")["session"]
         self.assertEqual((resumed["sessionResumption"], "historyConfig" in resumed), ({"handle": "abc"}, False))
         self.assertEqual(bridge.SESSION_PAYLOAD["session"]["sessionResumption"], {})
+        names = lambda session: [d["name"] for d in session["tools"][0]["functionDeclarations"]]
+        self.assertNotIn("browser", names(plain))
+        browser = bridge.build_session_payload(history=True, browser=True)["session"]
+        self.assertIn("browser", names(browser))
+        self.assertIn("browser", names(bridge.build_session_payload(resume="abc", browser=True)["session"]))
+        self.assertTrue(any("browser tool" in part["text"] for part in browser["systemInstruction"]["parts"]))
+        # The shared template itself is never modified by a browser session.
+        self.assertNotIn("browser", names(bridge.SESSION_PAYLOAD["session"]))
 
     def test_new_call_ignores_old_notification_taps(self):
         flag = self.home / ".config/opencode/voice-cmd-end"
