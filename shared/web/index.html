@@ -76,8 +76,16 @@
   }
   .clear:hover { color: var(--text); border-color: var(--green); }
   .clear.armed { color: #ffb4b4; border-color: #5c2020; background: #241010; }
-  .target {
+  .target-row {
     flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 18px;
+  }
+  .target {
+    flex: 1 1 auto;
+    min-width: 0;
     font-size: 11px;
     color: var(--muted);
     padding: 0 4px;
@@ -86,6 +94,19 @@
     text-overflow: ellipsis;
   }
   .target b { color: var(--green); font-weight: 650; }
+  .sessions {
+    flex: 0 1 auto;
+    max-width: 48%;
+    font: inherit;
+    font-size: 11px;
+    color: var(--text);
+    background: #111a26;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 2px 6px;
+  }
+  .sessions[hidden] { display: none; }
+  .sessions option { background: #111a26; color: var(--text); }
 
   .transcript {
     flex: 1 1 auto;
@@ -299,6 +320,7 @@
     .transcript { padding: 10px; }
     .hint { padding: 8px; font-size: 13px; }
     .live-meta { display: none; }
+    .sessions { display: none; }
     .mb { padding: 9px 4px; font-size: 13px; }
     .error { font-size: 11px; }
   }
@@ -318,6 +340,7 @@
     .transcript { padding: 10px; }
     .hint { padding: 8px; font-size: 13px; }
     .live-meta { display: none; }
+    .sessions { display: none; }
     .mb { padding: 9px 4px; font-size: 13px; }
     .error { font-size: 11px; }
   }
@@ -346,7 +369,10 @@
       <button id="clear" class="clear" type="button" aria-label="Clear transcript" title="Clear transcript">Clear</button>
     </div>
   </header>
-  <div id="target" class="target" aria-live="polite">Target: …</div>
+  <div class="target-row">
+    <div id="target" class="target" aria-live="polite">Target: …</div>
+    <select id="sessions" class="sessions" aria-label="OpenCode session" title="Choose OpenCode session" hidden></select>
+  </div>
 
   <section id="transcript" class="transcript" aria-live="polite">
     <p class="hint">Tap Call, allow the microphone, then talk. Ask it to open Google Maps, or ask OpenCode about your project and past chats. It can’t edit code unless you ask it to.</p>
@@ -381,6 +407,6 @@
   <div class="viewer-bar"><button id="viewer-close" class="mb secondary" type="button">Close</button></div>
 </dialog>
 <!-- The one place the version is set. The header and service worker read it from here. -->
-<script src="/app.js?v=40"></script>
+<script src="/app.js?v=41"></script>
 </body>
 </html>

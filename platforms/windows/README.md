@@ -1,11 +1,47 @@
 # Windows
 
-- `bridge_platform.py` is the Windows platform module for the shared bridge
-  (plan Phase 0): it runs OpenCode's `opencode.exe` directly (never `.cmd`),
-  opens links, files, folders and Start-menu apps by voice with Windows rules,
-  and supplies the Windows wording.
-- Planned: the installer and daily-use commands (Phase 1), then the desktop
-  shell (Phase 2).
+## Install
+
+From the repository folder, double-click `install.cmd` or run it from a terminal:
+
+```powershell
+platforms\windows\install.cmd
+```
+
+Options: `--tts` (also install the optional OpenCode TTS plugin), `--desktop` /
+`--no-desktop`, `--no-startup`, `--no-path`, `--quiet`.
+
+The installer copies the app to `%LOCALAPPDATA%\Programs\my_voiceCode`, keeps
+private state (token, memory, log, chosen session) in
+`%LOCALAPPDATA%\my_voiceCode`, records the path of a suitable Python in
+`python-path.txt`, and adds Start-menu shortcuts, a sign-in bridge starter, an
+optional desktop shortcut, the optional TTS plugin and the app folder to the
+user `PATH`.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `voice-web` | Start the bridge hidden, open the paired PWA in the default browser |
+| `voice-web --pair` | Print the pairing link (for another browser) |
+| `voice-web --start` | Start the bridge only (used at sign-in) |
+| `voice-web --stop`, `voice-web-stop` | Stop the bridge (checks the saved PID still belongs to it) |
+| `tts-on`, `tts-off` | Turn spoken OpenCode replies on or off |
+| `uninstall.cmd` | Stop the bridge and remove the app, state, shortcuts and our TTS plugin |
+
+## Files
+
+- `bridge_platform.py` — Windows platform module for the shared bridge: runs
+  `opencode.exe` directly, opens links, files, folders and Start-menu apps with
+  Windows rules and supplies the Windows wording.
+- `install.cmd`, `install.ps1`, `uninstall.cmd`, `uninstall.ps1` — per-user
+  installer and uninstaller (the `.cmd` wrappers start PowerShell with
+  `-ExecutionPolicy Bypass`, so downloaded `.ps1` files are never run directly).
+- `scripts/` — `voice-web`, `voice-web-stop`, `tts-on`, `tts-off` and the shared
+  PowerShell helpers.
+- `opencode/plugins/tts.ts` — optional TTS plugin using Windows System.Speech;
+  the reply text is passed on standard input, never on the command line.
 
 Scope and order: [the plan](../../WINDOWS-DESKTOP-PLAN.md). Shared code stays in
-[`shared/`](../../shared/).
+[`shared/`](../../shared/). The tray icon and global push-to-talk are Phase 2
+(optional, not built yet).

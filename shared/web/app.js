@@ -36,6 +36,7 @@
   let viewerFrame = null
   const approvals = new Map() // cards on screen, by permission request id
   const targetEl = document.getElementById("target")
+  const sessionsEl = document.getElementById("sessions")
   const volEl = document.getElementById("vol")
   const volLabel = document.getElementById("vol-label")
   let volPct = 50
@@ -1549,11 +1550,56 @@
     dbg("test sound " + ctx.state + " " + ctx.sampleRate + "Hz")
   })
 
+  const folderName = (directory) => String(directory || "").split(/[\\/]+/).filter(Boolean).pop() || "session"
+  const normName = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, "")
+
   // Each lookup makes the bridge start OpenCode's command-line tool, so
   // overlapping requests share one and a hidden app does not ask at all.
   function refreshTarget() {
     targetLookup ??= loadTarget().finally(() => { targetLookup = null })
     return targetLookup
+  }
+
+  async function refreshSessions() {
+    if (!sessionsEl) return
+    await platformReady
+    if (!isWindows) return
+    try {
+      const res = await fetch("/sessions")
+      if (!res.ok) return
+      const data = await res.json()
+      const list = Array.isArray(data.sessions) ? data.sessions : []
+      const chosen = typeof data.chosen === "string" ? data.chosen : ""
+      sessionsEl.textContent = ""
+      const auto = document.createElement("option")
+      auto.value = ""
+      auto.textContent = "Auto (running/latest)"
+      sessionsEl.appendChild(auto)
+      for (const session of list) {
+        const option = document.createElement("option")
+        option.value = String(session.sessionID || "")
+        const dir = folderName(session.directory)
+        const parts = [dir]
+        if (session.title && normName(session.title) !== normName(dir)) parts.push(session.title)
+        if (session.running) parts.push("running")
+        option.textContent = parts.join(" · ")
+        sessionsEl.appendChild(option)
+      }
+      sessionsEl.value = chosen
+      sessionsEl.hidden = list.length === 0 && !chosen
+    } catch {}
+  }
+
+  if (sessionsEl) {
+    sessionsEl.addEventListener("change", async () => {
+      try {
+        await bridge("/target", { sessionID: sessionsEl.value || null })
+        await refreshTarget()
+        await refreshSessions()
+      } catch (error) {
+        showError(error.message || String(error))
+      }
+    })
   }
 
   async function loadTarget() {
@@ -1575,8 +1621,7 @@
         targetEl.textContent = "Target: no session — open OpenCode first"
         return
       }
-      const dir = String(info.directory || "").split(/[\\/]+/).filter(Boolean).pop() || "session"
-      const normName = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, "")
+      const dir = folderName(info.directory)
       const parts = [dir, "agent " + info.agent]
       if (info.title && normName(info.title) !== normName(dir)) parts.push(info.title)
       if (info.model) parts.push(String(info.model).split("/").pop())
@@ -1589,6 +1634,8 @@
     } catch {
       target = null
       targetEl.textContent = "Target: unknown — can’t reach the bridge"
+    } finally {
+      if (isWindows) void refreshSessions()
     }
   }
 

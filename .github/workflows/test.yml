@@ -31,6 +31,17 @@ jobs:
           node --check shared/web/app.js
           node --check shared/web/mic-worklet.js
           node --check shared/web/sw.js
+      - name: Check PowerShell syntax
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $failed = $false
+          foreach ($file in @(Get-ChildItem platforms/windows -Recurse -Filter *.ps1)) {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$errors) | Out-Null
+            foreach ($error in $errors) { Write-Error ("{0}: {1}" -f $file.FullName, $error.Message); $failed = $true }
+          }
+          if ($failed) { exit 1 }
       - name: Check shell syntax
         if: runner.os == 'Linux'
         run: |

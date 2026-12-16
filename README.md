@@ -8,9 +8,9 @@ TOOL    OpenCode ← What project are we in?
 GEMINI  We're in ~/projects/my_voiceCode.
 ```
 
-> **Targeting rule:** `ask_opencode` targets the **sole running** OpenCode session; if there is no single running session, it falls back to the **latest** session. The PWA header shows the current target project and agent — check it before you speak. It refreshes every 30 seconds while the app is visible. Prompts go only to the session shown there, and are refused if its agent has changed.
+> **Targeting rule:** `ask_opencode` targets the **sole running** OpenCode session; if there is no single running session, it falls back to the **latest** session. On Windows you can also pick a session from the list in the header; the chosen session stays until you change it. The PWA header shows the current target project and agent — check it before you speak. It refreshes every 30 seconds while the app is visible. Prompts go only to the session shown there, and are refused if its agent has changed.
 
-Realtime **Gemini Live voice** for [OpenCode](https://opencode.ai) on Android/Termux. The **bridge runs locally on your phone** (keys stay in OpenCode's credential store), while the **voice stream and recent transcript context go to Google Gemini Live**. You get a local PWA, a split-screen mini bar, and tools that can drive Google Maps, apps, and your active OpenCode chat.
+Realtime **Gemini Live voice** for [OpenCode](https://opencode.ai) on Android/Termux and Windows. The **bridge runs locally on your device** (keys stay in OpenCode's credential store), while the **voice stream and recent transcript context go to Google Gemini Live**. You get a local PWA, a split-screen mini bar on Android, a Start-menu app on Windows, and tools that can drive Google Maps, apps and files, and your active OpenCode chat.
 
 <p align="center">
   <img src="shared/web/icons/icon-192.png" width="120" alt="my voiceCode icon" />
@@ -22,15 +22,17 @@ Realtime **Gemini Live voice** for [OpenCode](https://opencode.ai) on Android/Te
 
 - **Realtime voice conversation** with Gemini 3.8 Live over a server-brokered WebSocket session.
 - **Installable PWA (installs as my voiceCode)** with a home-screen icon, dark UI, waveform, and a compact split-screen mode.
+- **Windows installer** — installs for the current user (no admin), adds Start-menu shortcuts and a sign-in bridge starter, and uninstalls without leftovers. `voice-web`, `voice-web --pair`, `voice-web --stop` and `voice-web-stop` match the Android commands.
+- **Session picker (Windows)** — the header lists OpenCode sessions and remembers the one you choose; the agent-change check still applies.
 - **Split-screen friendly**: a fixed mini bar (`Call · wave · Mute · End`) survives Samsung split-screen; the transcript auto-scrolls and stays scrollable.
 - **Voice tools**
   - `ask_opencode` — sends a request to your active OpenCode chat and speaks its reply. If it takes longer than 15 seconds you can keep talking; the result is announced when it is ready (tasks are followed for up to 2 hours).
   - `open_maps` — sends a Google Maps route to a destination.
   - `open_url` — opens an http(s) link.
-  - `open_file` — opens a local file in the default Android app for its file type (editor for code/text, viewer for PDFs/images, and so on), or a folder in a file manager.
-  - `open_app` — launches an installed Android app by name or package.
-- **Notification controls** — Mute / End from the notification shade while a call runs.
-- **Optional TTS plugin** — OpenCode chat replies can be spoken in the terminal, automatically muted during voice calls.
+  - `open_file` — opens a local file or folder. On Windows, text and code open in an editor (Notepad by default; set `VOICE_EDITOR` to change it), documents/images/audio/video open in their default app, and other file types (including `.bat`, `.exe`, `.ps1`) are only shown in Explorer.
+  - `open_app` — launches an installed app by name (or Android package name). On Windows it uses the Start-menu app list and asks which app you mean when several match.
+- **Notification controls (Android)** — Mute / End from the notification shade while a call runs.
+- **Optional TTS plugin** — OpenCode chat replies can be spoken in the terminal, automatically muted during voice calls (Termux on Android; Windows System.Speech on Windows).
 - **Conversation continuity** — the visible transcript is stored on the device, restored after a reload/restart, and injected into new Gemini sessions after focus loss or a reconnect. A two-tap **Clear** button resets it.
 - **Tappable links** — URLs in messages are clickable; local file paths get **View file** (shown inside the app) and **Open in app** buttons underneath (built-in `/view` route and Android default app for that file type), and labeled tool and Markdown links also show the full URL underneath as a second tap target.
 - **Local bridge, cloud voice** — the bridge binds to `127.0.0.1` and the Gemini key stays in OpenCode's credential store; microphone audio and the latest transcript context are sent to Google Gemini Live.
@@ -39,7 +41,7 @@ Realtime **Gemini Live voice** for [OpenCode](https://opencode.ai) on Android/Te
 
 `memory.md` at the project root stores durable local context about the user (name, location, preferences, and other details they share). The voice bridge reads it when creating each new Gemini Live session, and `~/.config/opencode/AGENTS.md` is linked to it so new OpenCode sessions load it as global instructions. The file is intentionally untracked and ignored by Git because it can contain personal details.
 
-If you move the file, update the `VOICE_MEMORY_FILE` setting for the bridge and recreate the `~/.config/opencode/AGENTS.md` symlink.
+On Windows, the bridge reads `%LOCALAPPDATA%\my_voiceCode\memory.md`; the installer copies the repository's `memory.md` there when the state folder does not have one yet. If you move the file, update the `VOICE_MEMORY_FILE` setting for the bridge and recreate the `~/.config/opencode/AGENTS.md` symlink.
 
 ## Architecture
 
@@ -84,7 +86,47 @@ The browser talks to Google **directly** for audio; the bridge only mints a sing
   - **Termux:Boot** for auto-starting the bridge after reboot.
   - **Pillow** (`pkg install python-pillow`) only if you want to regenerate icons.
 
+### Windows requirements
+
+- **Windows 10 or 11**, Microsoft Edge or Google Chrome.
+- **Python 3.9 or newer** from python.org (the Microsoft Store placeholder is skipped; you can point `VOICE_PYTHON` at a specific `python.exe`).
+- **OpenCode** installed and running (the bridge uses `opencode.exe` directly, never the `.cmd` shim).
+- A **Google Gemini API key** connected in OpenCode.
+- No administrator rights are needed.
+
 ## Quick start
+
+### Windows
+
+From the repository folder, either double-click `platforms\windows\install.cmd` or run it from a terminal:
+
+```powershell
+git clone https://github.com/rco-Tech/my_voiceCode.git
+cd my_voiceCode
+platforms\windows\install.cmd
+```
+
+The installer copies the app to `%LOCALAPPDATA%\Programs\my_voiceCode`, keeps private data (token, memory, log, chosen session) in `%LOCALAPPDATA%\my_voiceCode`, records the full path of a suitable Python, and adds:
+
+- Start-menu shortcuts **my voiceCode** and **Uninstall my voiceCode**
+- a sign-in shortcut that starts the bridge (`--no-startup` to skip)
+- an optional desktop shortcut (`--desktop` / `--no-desktop`, otherwise you are asked)
+- the app folder on your user `PATH` (`--no-path` to skip)
+- an optional TTS plugin (`--tts`) that speaks replies through Windows System.Speech
+
+On Windows an existing `opencode.jsonc` or `opencode.json` is kept and never duplicated; the example config is only created when neither exists.
+
+Then:
+
+1. Run `voice-web` from a new terminal (or open **my voiceCode** from the Start menu). It starts the bridge hidden, opens the paired PWA in your default browser and pairs it. `voice-web --pair` prints the link, `voice-web --start` starts the bridge only, and `voice-web --stop` / `voice-web-stop` stop it.
+2. Click **Call**, allow the microphone, and talk.
+3. Install the PWA from Edge/Chrome (*Apps* → *Install this site as an app*) so it has its own window and icon.
+4. Pick the OpenCode session from the list in the header when you have more than one project open.
+5. Uninstall from the Start menu (**Uninstall my voiceCode**) or by running `uninstall.cmd` in the app folder; the uninstaller removes the app, state, shortcuts, the PATH entry and our TTS plugin (your own OpenCode config is left alone).
+
+On a phone:
+
+### Android (Termux)
 
 ```bash
 git clone https://github.com/rco-Tech/my_voiceCode.git
@@ -140,6 +182,8 @@ Then:
 - Maps uses a route URL with `origin=Current+Location` and `dir_action=navigate`; if Maps shows a **route preview**, tap **Start**.
 - App launching resolves the launcher activity from the APK with `aapt2` and caches it in `launcher-cache.json` (ignored by git).
 - Tool calls appear as **TOOL** lines in the transcript with links.
+
+On **Windows**: `open_url` and `open_maps` open in your default browser. `open_app` matches names from the Start-menu app list (desktop and Store apps; uninstallers are skipped and several matches are read back so Gemini can ask which one). `open_file` opens text/code in an editor (Notepad by default, configurable with `VOICE_EDITOR`), common documents/images/audio/video in their default app, and everything else only in Explorer; it never runs `.bat`, `.exe`, `.ps1` or other files. The viewer and tool paths are limited to your home folder and the folder of the current OpenCode session; network and device paths (`\\server\…`, `\\?\…`) and names containing `:` are refused before Windows touches them. The app's own files live in `%LOCALAPPDATA%\Programs\my_voiceCode`, private state in `%LOCALAPPDATA%\my_voiceCode`.
 
 ### Android limitations
 
@@ -268,6 +312,10 @@ Tested with **OpenCode v2.2.7** using V2 permission syntax (`agents.<name>.permi
 | Lost history after focus loss | The transcript persists in `localStorage` and is replayed on reconnect; the header **Clear** resets it. |
 | Replies switch language | The system instruction requires English; reload the page after updating. |
 | OpenCode 502 in `ask_opencode` | The bridge uses the prompt+wait API; check the OpenCode service with `opencode service status`. |
+| Windows: bridge doesn’t start | Read `%LOCALAPPDATA%\my_voiceCode\server.log`; re-run `install.cmd` if Python moved or was removed. |
+| Windows: “Found only the OpenCode command shim” | The bridge needs `opencode.exe`, not `opencode.cmd`. Install OpenCode for Windows or set `VOICE_OPENCODE` to the full path of `opencode.exe`. |
+| Windows: app won’t open a file | Only the home folder and the current session’s folder are allowed. Some types are only shown in Explorer by design. |
+| Windows: voice says it can’t find an app | Use its Start-menu name, or answer which of the several matches it asks about. |
 
 ## Project layout
 
@@ -276,11 +324,12 @@ my_voiceCode/
 ├── shared/                      # code every platform uses
 │   ├── web/                     # the PWA: index.html, app.js, mic-worklet.js,
 │   │                            #   sw.js, manifest.webmanifest, icons/
-│   ├── bridge/server.py         # local bridge (127.0.0.1:8787)
+│   ├── bridge/                  # server.py (127.0.0.1:8787), runner.py
 │   └── opencode/opencode.json.example
 ├── platforms/                   # what differs per operating system
 │   ├── android/                 # Termux install.sh, scripts/, OpenCode TTS plugin
-│   ├── windows/                 # planned
+│   ├── windows/                 # install.cmd/ps1, uninstall, voice-web commands,
+│   │                            #   bridge_platform.py, OpenCode TTS plugin
 │   ├── linux/                   # planned
 │   └── macos/                   # planned
 ├── docs/                        # GitHub Pages landing page (must stay at the root)
@@ -308,15 +357,20 @@ my_voiceCode/
 
 ```bash
 # syntax checks (GitHub runs these and the tests for every pull request)
-python -m py_compile shared/bridge/server.py
+python -m py_compile shared/bridge/server.py shared/bridge/runner.py platforms/android/bridge_platform.py platforms/windows/bridge_platform.py
 node --check shared/web/app.js
 
-# tests (no OpenCode, Gemini or Android needed)
+# tests (no OpenCode, Gemini or Android needed; the Windows installer tests
+# run on Windows only and use a throwaway profile)
 python -m unittest discover -s tests
 node tests/app.test.mjs
 
 # run from the repo on an alternate port
 VOICE_PORT=8788 python shared/bridge/server.py
+
+# Windows PowerShell:
+$env:VOICE_PORT = 8788
+python shared\bridge\server.py
 ```
 
 The PWA is served at `http://127.0.0.1:8788`. Started from a terminal, the server prints a link that pairs your browser.
