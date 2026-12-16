@@ -59,6 +59,8 @@ PORT = int(os.environ.get("VOICE_PORT", "8787"))
 ASK_WAIT = 600  # one wait call; repeated until ASK_LIMIT
 ASK_LIMIT = 2 * 60 * 60
 ASK_POLL = 20  # how long the app's request for news is held open
+ASK_PROMPT_TIMEOUT = 15
+ASK_SUBMIT_RETRY = 2
 MAX_REPLY_CHARS = 8000
 # The app polls /state every 2 seconds during a call, but browsers slow a
 # hidden page down to one poll a minute, so allow for a couple of missed ones.
@@ -807,11 +809,13 @@ class AskJob:
     as soon as the job differs from the version the app has already seen.
     """
 
-    def __init__(self, session_id, directory, prompt_id):
+    def __init__(self, session_id, directory, prompt_id, request=""):
         self.id = secrets.token_urlsafe(12)
         self.session_id = session_id
         self.directory = directory
         self.prompt_id = prompt_id
+        self.client_prompt_id = prompt_id
+        self.request = request
         self.state = "running"
         self.text = None
         self.error = None
@@ -860,33 +864,100 @@ class AskJob:
 
     def run(self):
         try:
+            error = self.submit()
+            if error:
+                self.finish(None, error)
+                return
             text, error = self.wait_for_reply()
         except Exception as problem:  # noqa: BLE001
             text, error = None, str(problem)
         self.finish(text, error)
 
+    def prompt_seen(self, prompt_id=None):
+        """Whether our prompt is queued in OpenCode's inbox or in its history."""
+        wanted = prompt_id or self.client_prompt_id
+        inbox = api_get(f"/api/session/{self.session_id}/inbox")
+        if any(row.get("id") == wanted for row in rows_of(inbox)):
+            return True
+        return messages_after(self.session_id, wanted) is not None
+
+    def submit(self):
+        """Queue the prompt, retrying safely if the HTTP call times out.
+
+        The prompt carries a client-generated id, so a retry after a timeout
+        returns the original message instead of adding a duplicate. A timeout
+        can happen after OpenCode has already queued the prompt, so check the
+        inbox/history before trying again.
+        """
+        deadline = time.monotonic() + ASK_LIMIT
+        body = {"id": self.client_prompt_id, "text": self.request, "delivery": "queue"}
+        while True:
+            payload, error = api_post(
+                f"/api/session/{self.session_id}/prompt",
+                body,
+                ASK_PROMPT_TIMEOUT,
+            )
+            if not error:
+                prompt = info_of(payload) or (payload if isinstance(payload, dict) else {})
+                if isinstance(prompt.get("id"), str) and prompt["id"]:
+                    self.prompt_id = prompt["id"]
+                return None
+            if self.prompt_seen():
+                return None
+            retryable = re.search(
+                r"timed?\s*out|timeout|timedout|network|connection|unavailable",
+                str(error),
+                re.I,
+            )
+            if not retryable or time.monotonic() > deadline:
+                return error
+            time.sleep(ASK_SUBMIT_RETRY)
+
     def wait_for_reply(self):
         deadline = time.monotonic() + ASK_LIMIT
         executable = opencode()
-        while True:
-            try:
-                proc = run_cmd(
-                    [executable, "api", "post", f"/api/experimental/session/{self.session_id}/wait"],
-                    ASK_WAIT,
-                )
-                break
-            except subprocess.TimeoutExpired:
-                if time.monotonic() > deadline:
-                    return None, "OpenCode is still working on that. Check the chat for its reply."
+
+        def wait_until_idle():
+            while True:
+                try:
+                    return run_cmd(
+                        [executable, "api", "post", f"/api/experimental/session/{self.session_id}/wait"],
+                        ASK_WAIT,
+                    )
+                except subprocess.TimeoutExpired:
+                    if time.monotonic() > deadline:
+                        return None
+
+        proc = wait_until_idle()
+        if proc is None:
+            return None, "OpenCode is still working on that. Check the chat for its reply."
         if proc.returncode != 0:
             return None, (proc.stderr or proc.stdout or "wait failed").strip()[-800:]
-        messages = messages_after(self.session_id, self.prompt_id)
-        if messages is None:
-            return None, "OpenCode finished, but its reply could not be found. Check the chat."
-        text = reply_text(messages)
-        if not text:
-            return None, "OpenCode finished without a text reply."
-        return text[:MAX_REPLY_CHARS], None
+
+        while True:
+            messages = messages_after(self.session_id, self.prompt_id)
+            if messages is not None:
+                text = reply_text(messages)
+                if text:
+                    return text[:MAX_REPLY_CHARS], None
+                return None, "OpenCode finished without a text reply."
+            # A prompt queued behind another run may only arrive just after the
+            # session briefly looks idle. Keep waiting while it is still queued.
+            inbox = api_get(f"/api/session/{self.session_id}/inbox")
+            queued = any(
+                row.get("id") in (self.prompt_id, self.client_prompt_id)
+                for row in rows_of(inbox)
+            )
+            if not queued:
+                return None, "OpenCode finished, but its reply could not be found. Check the chat."
+            if time.monotonic() > deadline:
+                return None, "OpenCode is still working on that. Check the chat for its reply."
+            time.sleep(ASK_SUBMIT_RETRY)
+            proc = wait_until_idle()
+            if proc is None:
+                return None, "OpenCode is still working on that. Check the chat for its reply."
+            if proc.returncode != 0:
+                return None, (proc.stderr or proc.stdout or "wait failed").strip()[-800:]
 
     def owns(self, session_id):
         """Whether a session is this job's own or one of its subagents'."""
@@ -954,18 +1025,11 @@ jobs_lock = threading.Lock()
 
 
 def start_ask(request, info):
-    """Send a prompt to OpenCode. Returns (job, error) without waiting for a reply."""
+    """Start following a prompt to OpenCode without blocking on its submission."""
     session_id = info["id"]
-    payload, error = api_post(
-        f"/api/session/{session_id}/prompt",
-        {"text": request, "delivery": "queue"},
-        30,
-    )
-    if error:
-        return None, error
-    prompt = info_of(payload) or payload or {}
     directory = (info.get("location") or {}).get("directory") or ""
-    job = AskJob(session_id, directory, prompt.get("id"))
+    prompt_id = "msg_" + secrets.token_hex(12)
+    job = AskJob(session_id, directory, prompt_id, request)
     with jobs_lock:
         for old in [key for key, item in jobs.items() if item.state != "running"][:-20]:
             del jobs[old]
