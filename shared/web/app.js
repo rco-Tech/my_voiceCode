@@ -125,6 +125,8 @@
   let peer = null
   let dataChannel = null
   let remoteSource = null
+  let remoteStream = null
+  let remoteSink = null
   let liveEngine = "gemini" // "gemini" (WebSocket) or "gpt-live" (WebRTC)
   let modelWho = "Gemini"
   let micStream = null
@@ -1746,16 +1748,36 @@
 
     const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] })
     peer = pc
-    const remote = new MediaStream()
     pc.ontrack = (event) => {
       if (!live() || peer !== pc) return
       const track = event && event.track
-      if (track) {
-        try { remote.addTrack(track) } catch {}
+      // Chromium can silence a Web Audio source built from a new MediaStream
+      // wrapping a remote WebRTC track; use the stream WebRTC supplied.
+      const stream = event && event.streams && event.streams[0]
+        ? event.streams[0]
+        : (track ? new MediaStream([track]) : null)
+      if (!stream) return
+      remoteStream = stream
+      if (!remoteSink) {
+        // Chromium only starts feeding a remote WebRTC audio track once a media
+        // element renders it. Keep a muted sink attached so the Web Audio
+        // output chain receives the decoded samples without doubling the sound.
+        try {
+          remoteSink = document.createElement("audio")
+          remoteSink.autoplay = true
+          remoteSink.muted = true
+          remoteSink.playsInline = true
+          remoteSink.srcObject = stream
+          document.body.appendChild(remoteSink)
+          const played = remoteSink.play()
+          if (played && typeof played.catch === "function") played.catch((error) => dbg("remote sink " + (error.message || error)))
+        } catch (error) {
+          dbg("remote sink error " + (error.message || error))
+        }
       }
       if (remoteSource) return
       try {
-        remoteSource = playCtx.createMediaStreamSource(remote)
+        remoteSource = playCtx.createMediaStreamSource(stream)
         remoteSource.connect(playGain || playCtx.destination)
         dbg("remote audio connected")
       } catch (error) {
@@ -1998,6 +2020,15 @@
       try { remoteSource.disconnect() } catch {}
       remoteSource = null
     }
+    if (remoteSink) {
+      try {
+        remoteSink.pause()
+        remoteSink.srcObject = null
+        remoteSink.remove()
+      } catch {}
+      remoteSink = null
+    }
+    remoteStream = null
     gptLastInputEnd = null
     gptLastOutputEnd = null
     gptInputBuffer = ""

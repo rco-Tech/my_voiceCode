@@ -62,7 +62,7 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extensi
     back: () => window.history.back(),
     el, micDelay, micError: null, streams: [], sockets: [], peers: [], channels: [], opens: [], requests: [], closeDelay: 5,
     platform, popup: null, stored: {}, intervals: {}, unauthorized, voice: null,
-    sessionResponse: null, gptAutoStart: true, micDeniedCalls: 0,
+    sessionResponse: null, gptAutoStart: true, micDeniedCalls: 0, mediaStreams: [],
     target: { sessionID: "ses_1", agent: "voice-readonly", directory: "/p/demo" },
     ask: async () => ({ text: "done" }),
   }
@@ -74,7 +74,7 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extensi
     async resume() {} async close() { this.state = "closed" }
     audioWorklet = { addModule: async (url) => { env.worklet = url } }
     constructor(options) { if (options?.sampleRate) this.sampleRate = options.sampleRate }
-    createMediaStreamSource(stream) { assert.ok(stream); return node() }
+    createMediaStreamSource(stream) { assert.ok(stream); env.mediaStreams.push(stream); return node() }
     createAnalyser() { return Object.assign(node(), { getByteTimeDomainData() {} }) }
     createGain() { return node() } createDynamicsCompressor() { return node() }
   }
@@ -136,7 +136,15 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extensi
   const document = Object.assign(new Emitter(), {
     currentScript: { src: "http://127.0.0.1/app.js?v=99" },
     visibilityState: "visible", body: new Element("body"),
-    getElementById: el, createElement: (tag) => new Element(tag),
+    getElementById: el,
+    createElement: (tag) => {
+      const node = new Element(tag)
+      if (tag === "audio") {
+        node.play = () => { node.played = true; return Promise.resolve() }
+        node.pause = () => { node.paused = true }
+      }
+      return node
+    },
     createTextNode: (text) => ({ textContent: text }),
   })
   const location = { hash, search: "", pathname: "/", port: "8787" }
@@ -890,6 +898,25 @@ test("GPT-Live connects over WebRTC when Gemini is not available", async () => {
   assert.equal(app.el("status").textContent, "Ready")
   assert.equal(app.channel().sent.at(-1).type, "session.close")
   assert.equal(app.peer().closed, true)
+})
+
+test("GPT-Live remote audio uses WebRTC's stream and a muted media sink", async () => {
+  const app = bootGpt("windows", {})
+  await app.call()
+  const remoteTrack = { kind: "audio", enabled: true }
+  const remoteStream = { id: "realtimeapi", getTracks: () => [remoteTrack] }
+  app.peer().ontrack({ track: remoteTrack, streams: [remoteStream] })
+  const sink = app.document.body.children.find((child) => child.tag === "audio")
+  assert.ok(sink)
+  assert.equal(sink.srcObject, remoteStream)
+  assert.equal(sink.muted, true)
+  assert.equal(sink.played, true)
+  assert.equal(app.mediaStreams.includes(remoteStream), true)
+  app.el("end").click()
+  await sleep(15)
+  assert.equal(sink.paused, true)
+  assert.equal(sink.srcObject, null)
+  assert.equal(app.document.body.children.includes(sink), false)
 })
 
 test("GPT-Live transcript deltas appear and speaking returns to listening", async () => {
