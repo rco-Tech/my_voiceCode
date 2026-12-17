@@ -182,6 +182,45 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extensi
       env.mediaCalls = [...(env.mediaCalls ?? []), body]
       return { ok: true, message: "Media " + body.action + " done." }
     },
+    "/desktop": async (body) => {
+      env.desktopCalls = [...(env.desktopCalls ?? []), body]
+      if (body.action === "active_window") {
+        return env.activeWindow ?? { app: "Notepad", title: "Untitled - Notepad" }
+      }
+      if (body.action === "list_windows") {
+        return env.windowsList ?? {
+          windows: [
+            { app: "Notepad", title: "Untitled - Notepad", active: true },
+            { app: "Calculator", title: "Calculator", active: false },
+          ],
+        }
+      }
+      if (body.action === "snapshot") {
+        return env.snapshot ?? {
+          app: "Notepad",
+          title: "Untitled - Notepad",
+          controls: [
+            { role: "button", name: "Save" },
+            { role: "checkbox", name: "Wrap line" },
+          ],
+        }
+      }
+      if (body.action === "open_folder") return { ok: true, message: "Opened Downloads folder." }
+      if (body.action === "prepare_click") {
+        return env.prepare ?? {
+          ok: true,
+          token: "tok_1",
+          preview: {
+            action: "click", app: "Notepad", title: "Untitled - Notepad",
+            role: "button", name: "Save", sensitive: false,
+          },
+        }
+      }
+      if (body.action === "execute_click") {
+        return env.execute ?? { ok: true, message: 'Clicked the button "Save" in Notepad.' }
+      }
+      return {}
+    },
   }
   const window = Object.assign(new Emitter(), {
     history: {
@@ -453,6 +492,153 @@ test("the media tool sends normalized playback actions through the bridge", asyn
   await sleep(20)
   assert.equal(app.mediaCalls.length, before)
   assert.match(app.socket().sent.at(-1).toolResponse.functionResponses[0].response.error, /Unknown media action/)
+})
+
+test("the desktop tool reports windows, controls and folders through the bridge", async () => {
+  const app = boot({ platform: "windows" })
+  await app.call()
+  app.tool("desktop", { action: "active_window" })
+  await sleep(20)
+  assert.deepEqual(app.desktopCalls.at(-1), { action: "active_window" })
+  assert.equal(app.socket().sent.at(-1).toolResponse.functionResponses[0].response.result, "Notepad: Untitled - Notepad")
+  assert.match(app.el("transcript").textContent, /Desktop: active window/)
+
+  app.tool("desktop", { action: "list_windows" })
+  await sleep(20)
+  const windows = app.socket().sent.at(-1).toolResponse.functionResponses[0].response.result
+  assert.match(windows, /- Notepad: Untitled - Notepad \(active\)/)
+  assert.match(windows, /- Calculator: Calculator/)
+
+  app.tool("desktop", { action: "snapshot" })
+  await sleep(20)
+  const snapshot = app.socket().sent.at(-1).toolResponse.functionResponses[0].response.result
+  assert.match(snapshot, /Active window: Notepad — Untitled - Notepad/)
+  assert.match(snapshot, /- button: Save/)
+  assert.match(snapshot, /- checkbox: Wrap line/)
+  assert.match(app.el("transcript").textContent, /Desktop: snapshot/)
+
+  app.tool("desktop", { action: "open_folder", name: "downloads" })
+  await sleep(20)
+  assert.deepEqual(app.desktopCalls.at(-1), { action: "open_folder", folder: "downloads" })
+  assert.equal(app.socket().sent.at(-1).toolResponse.functionResponses[0].response.result, "Opened Downloads folder.")
+
+  const before = app.desktopCalls.length
+  app.tool("desktop", { action: "format_disk" })
+  await sleep(20)
+  assert.equal(app.desktopCalls.length, before)
+  assert.match(app.socket().sent.at(-1).toolResponse.functionResponses[0].response.error, /Unknown desktop action/)
+})
+
+test("a desktop click waits for Allow once and sends only the prepared token", async () => {
+  const app = boot({ platform: "windows" })
+  await app.call()
+  app.tool("desktop", { action: "click", name: "Save", role: "button", approved: true, token: "forged" })
+  await sleep(20)
+  assert.deepEqual(app.desktopCalls.map((call) => call.action), ["prepare_click"])
+  assert.deepEqual(app.desktopCalls[0], { action: "prepare_click", name: "Save", role: "button" })
+  assert.equal(app.socket().sent.some((message) => message.toolResponse), false)
+  assert.match(app.el("transcript").textContent, /Desktop: click button "Save" in Notepad/)
+  assert.equal(app.el("approvals").children.length, 1)
+  const card = app.el("approvals").children[0]
+  assert.match(card.textContent, /Allow desktop action in Notepad\?/)
+  assert.match(card.textContent, /click button "Save"/)
+  assert.match(card.textContent, /Window: Untitled - Notepad/)
+  const buttons = card.children.at(-1).children
+  assert.deepEqual(buttons.map((button) => button.textContent), ["Allow once", "Reject"])
+  buttons[0].click()
+  await sleep(20)
+  assert.deepEqual(app.desktopCalls.map((call) => call.action), ["prepare_click", "execute_click"])
+  assert.deepEqual(app.desktopCalls[1], { action: "execute_click", token: "tok_1" })
+  assert.equal(app.el("approvals").children.length, 0)
+  const response = app.socket().sent.at(-1).toolResponse.functionResponses[0].response
+  assert.equal(response.result, 'Clicked the button "Save" in Notepad.')
+})
+
+test("rejecting a desktop action never executes it and warns on sensitive names", async () => {
+  const app = boot({ platform: "windows" })
+  app.prepare = {
+    ok: true,
+    token: "tok_2",
+    preview: {
+      action: "click", app: "Notepad", title: "Untitled - Notepad",
+      role: "button", name: "Delete", sensitive: true,
+    },
+  }
+  await app.call()
+  app.tool("desktop", { action: "click", name: "Delete" })
+  await sleep(20)
+  const card = app.el("approvals").children[0]
+  assert.match(card.textContent, /Warning: this control name looks sensitive/)
+  const buttons = card.children.at(-1).children
+  buttons[1].click()
+  await sleep(20)
+  assert.deepEqual(app.desktopCalls.map((call) => call.action), ["prepare_click"])
+  assert.equal(app.el("approvals").children.length, 0)
+  const response = app.socket().sent.at(-1).toolResponse.functionResponses[0].response
+  assert.match(response.error, /rejected the desktop action/)
+})
+
+test("ending a call cancels a pending desktop approval", async () => {
+  const app = boot({ platform: "windows" })
+  await app.call()
+  app.tool("desktop", { action: "click", name: "Save" })
+  await sleep(20)
+  assert.equal(app.el("approvals").children.length, 1)
+  app.el("end").click()
+  await sleep(20)
+  assert.equal(app.el("approvals").children.length, 0)
+  assert.deepEqual(app.desktopCalls.map((call) => call.action), ["prepare_click"])
+  app.el("approvals").children[0]?.children.at(-1)?.children[0]?.click()
+  await sleep(20)
+  assert.deepEqual(app.desktopCalls.map((call) => call.action), ["prepare_click"])
+})
+
+test("the GPT-Live router handles desktop awareness and approved clicks", async () => {
+  const app = bootGpt("windows", {})
+  await app.call()
+  const channel = app.channel()
+  const cases = [
+    ["What's the active window?", "active_window"],
+    ["List open windows", "list_windows"],
+    ["What buttons are on screen?", "snapshot"],
+    ["Open downloads folder", "open_folder"],
+  ]
+  let start = 0
+  for (let i = 0; i < cases.length; i++) {
+    const [phrase, action] = cases[i]
+    channel.receive({ type: "session.input_transcript.delta", delta: phrase, start_ms: start, end_ms: start + 500 })
+    channel.receive({
+      type: "session.delegation.created",
+      offset_ms: start + 500,
+      delegation: { id: "d" + i, type: "delegation", target: "client" },
+    })
+    await sleep(25)
+    assert.equal(app.desktopCalls.at(-1).action, action, phrase)
+    start += 3000
+  }
+  channel.receive({ type: "session.input_transcript.delta", delta: "Click the Save button", start_ms: start, end_ms: start + 500 })
+  channel.receive({
+    type: "session.delegation.created",
+    offset_ms: start + 500,
+    delegation: { id: "d-click", type: "delegation", target: "client" },
+  })
+  await sleep(25)
+  assert.deepEqual(app.desktopCalls.at(-1), { action: "prepare_click", name: "Save", role: "button" })
+  const card = app.el("approvals").children[0]
+  assert.match(card.textContent, /Allow desktop action in Notepad/)
+  card.children.at(-1).children[0].click()
+  await sleep(25)
+  assert.deepEqual(app.desktopCalls.at(-1), { action: "execute_click", token: "tok_1" })
+  assert.match(app.el("transcript").textContent, /Desktop: click button "Save" in Notepad/)
+  assert.equal(
+    channel.sent.some(
+      (message) =>
+        message.type === "session.commentary.append" &&
+        /Clicked the button "Save" in Notepad\./.test(message.content),
+    ),
+    true,
+  )
+  app.el("end").click()
 })
 
 test("without a known target nothing is sent", async () => {

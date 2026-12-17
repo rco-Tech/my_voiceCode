@@ -43,17 +43,18 @@ def _kill_tree(process):
         pass
 
 
-def run_cmd(command, timeout, cwd=None):
+def run_cmd(command, timeout, cwd=None, input_text=None, env=None):
     """Run a command and return CompletedProcess with UTF-8 decoded text."""
     command = [str(part) for part in command]
     options = {
-        "stdin": subprocess.DEVNULL,
+        "stdin": subprocess.PIPE if input_text is not None else subprocess.DEVNULL,
         "stdout": subprocess.PIPE,
         "stderr": subprocess.PIPE,
         "text": True,
         "encoding": "utf-8",
         "errors": "replace",
         "cwd": cwd,
+        "env": env,
     }
     if os.name == "nt":
         line = subprocess.list2cmdline(command)
@@ -66,7 +67,7 @@ def run_cmd(command, timeout, cwd=None):
         # each command its own process group and stop the whole group.
         process = subprocess.Popen(command, start_new_session=True, **options)
     try:
-        stdout, stderr = process.communicate(timeout=timeout)
+        stdout, stderr = process.communicate(input=input_text, timeout=timeout)
     except BaseException:
         _kill_tree(process)
         try:

@@ -220,6 +220,10 @@ try {
   Copy-Item -LiteralPath (Join-Path $windowsDir "uninstall.ps1") -Destination $installDir -Force
   Copy-Item -LiteralPath (Join-Path $windowsDir "uninstall.cmd") -Destination $installDir -Force
   Copy-Item -LiteralPath (Join-Path $windowsDir "opencode\plugins\tts.ts") -Destination (Join-Path $installDir "tts-plugin.ts") -Force
+  $notices = Join-Path $Repo "THIRD_PARTY_NOTICES.md"
+  if (Test-Path -LiteralPath $notices) {
+    Copy-Item -LiteralPath $notices -Destination $installDir -Force
+  }
 
   $utf8 = New-Object System.Text.UTF8Encoding($false)
   [System.IO.File]::WriteAllText((Join-Path $installDir "python-path.txt"), $python + "`r`n", $utf8)

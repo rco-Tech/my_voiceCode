@@ -49,6 +49,7 @@
   const viewerEl = document.getElementById("viewer")
   let viewerFrame = null
   const approvals = new Map() // cards on screen, by permission request id
+  const desktopApprovals = new Set() // pending Allow once / Reject resolvers
   const targetEl = document.getElementById("target")
   const sessionsEl = document.getElementById("sessions")
   const volEl = document.getElementById("vol")
@@ -574,6 +575,7 @@
       clearTimeout(saveTimer)
       saveTimer = null
     }
+    cancelDesktopApprovals()
     try {
       localStorage.removeItem(STORAGE_KEY)
     } catch {}
@@ -878,6 +880,125 @@
         }
       }
 
+      if (name === "desktop") {
+        try {
+          const aliases = {
+            active: "active_window",
+            window: "active_window",
+            current_window: "active_window",
+            windows: "list_windows",
+            list: "list_windows",
+            controls: "snapshot",
+            list_controls: "snapshot",
+            folder: "open_folder",
+            open_folders: "open_folder",
+            click_control: "click",
+            press_button: "click",
+          }
+          const rawAction = String(args.action || "").trim().toLowerCase()
+          const action = aliases[rawAction] || rawAction
+          if (!["active_window", "list_windows", "snapshot", "open_folder", "click"].includes(action)) {
+            return { id, name, response: { error: "Unknown desktop action: " + (rawAction || "(none)") } }
+          }
+          if (action === "active_window") {
+            addToolLine("Desktop: active window")
+            dbg("desktop: active_window")
+            try {
+              const data = await bridge("/desktop", { action })
+              const app = data.app || "Unknown app"
+              return { id, name, response: { result: app + (data.title ? ": " + data.title : "") } }
+            } catch (error) {
+              dbg("desktop error " + (error.message || error))
+              return { id, name, response: { error: error.message || String(error) } }
+            }
+          }
+          if (action === "list_windows") {
+            addToolLine("Desktop: list windows")
+            dbg("desktop: list_windows")
+            try {
+              const data = await bridge("/desktop", { action })
+              const rows = Array.isArray(data.windows) ? data.windows : []
+              return {
+                id,
+                name,
+                response: {
+                  result: rows.length
+                    ? rows.map((item) => "- " + (item.app || "Unknown") + (item.title ? ": " + item.title : "") + (item.active ? " (active)" : "")).join("\n")
+                    : "No open windows were found.",
+                },
+              }
+            } catch (error) {
+              dbg("desktop error " + (error.message || error))
+              return { id, name, response: { error: error.message || String(error) } }
+            }
+          }
+          if (action === "snapshot") {
+            addToolLine("Desktop: snapshot")
+            dbg("desktop: snapshot")
+            try {
+              const data = await bridge("/desktop", { action })
+              const controls = Array.isArray(data.controls) ? data.controls : []
+              let text = "Active window: " + (data.app || "Unknown app") + (data.title ? " — " + data.title : "") + "\n"
+              if (!controls.length) {
+                text += "No clickable controls were found."
+              } else {
+                const shown = controls.slice(0, 48)
+                text += "Clickable controls:\n" + shown.map((item) => "- " + item.role + ": " + item.name).join("\n")
+                if (controls.length > shown.length) text += "\n(" + (controls.length - shown.length) + " more not shown)"
+              }
+              return { id, name, response: { result: text } }
+            } catch (error) {
+              dbg("desktop error " + (error.message || error))
+              return { id, name, response: { error: error.message || String(error) } }
+            }
+          }
+          if (action === "open_folder") {
+            const folder = String(args.name || args.folder || "").trim()
+            if (!folder) return { id, name, response: { error: "No folder name specified" } }
+            addToolLine("Desktop: open folder (" + folder + ")")
+            dbg("desktop: open_folder " + folder)
+            try {
+              const data = await bridge("/desktop", { action, folder })
+              return { id, name, response: { result: data.message || ("Opened " + folder + ".") } }
+            } catch (error) {
+              dbg("desktop error " + (error.message || error))
+              return { id, name, response: { error: error.message || String(error) } }
+            }
+          }
+          const clickName = String(args.name || "").trim()
+          if (!clickName) return { id, name, response: { error: "No control name specified" } }
+          const role = typeof args.role === "string" ? args.role.trim().toLowerCase() : ""
+          let prepared
+          try {
+            prepared = await bridge("/desktop", role ? { action: "prepare_click", name: clickName, role } : { action: "prepare_click", name: clickName })
+          } catch (error) {
+            dbg("desktop prepare error " + (error.message || error))
+            return { id, name, response: { error: error.message || String(error) } }
+          }
+          if (!prepared || typeof prepared.token !== "string" || !prepared.preview) {
+            return { id, name, response: { error: "The desktop action could not be prepared." } }
+          }
+          const preview = prepared.preview
+          addToolLine("Desktop: click " + (preview.role || "control") + ' "' + (preview.name || clickName) + '" in ' + (preview.app || "app"))
+          if (live()) setStatus("Waiting for approval…", "speaking")
+          const allowed = await showDesktopApproval(preview)
+          if (live()) setIdleStatus()
+          if (!allowed) {
+            return { id, name, response: { error: "User rejected the desktop action. Nothing was clicked." } }
+          }
+          try {
+            const data = await bridge("/desktop", { action: "execute_click", token: prepared.token })
+            return { id, name, response: { result: data.message || "Desktop action completed." } }
+          } catch (error) {
+            dbg("desktop execute error " + (error.message || error))
+            return { id, name, response: { error: error.message || String(error) } }
+          }
+        } catch (error) {
+          dbg("desktop error " + (error.message || error))
+          return { id, name, response: { error: error.message || String(error) } }
+        }
+      }
+
       if (name === "open_app") {
         const app = String(args.app || "").trim()
         if (!app) return { id, name, response: { error: "No app specified" } }
@@ -1006,6 +1127,45 @@
     return candidate.startsWith("http") ? candidate : "https://" + candidate
   }
 
+  function parseDesktopClick(text) {
+    const strict = text.match(/^(?:please\s+)?press\s+(?:the\s+)?(.+?)\s+(button|link|tab|checkbox|radio|menu item|switch)[.!?]*$/i)
+    const loose = strict ? null : text.match(/^(?:please\s+)?(?:click|tap|toggle)\s+(?:the\s+)?(.+)$/i)
+    const match = strict || loose
+    if (!match) return null
+    let rest = match[1].trim().replace(/[.!?]+$/g, "").trim()
+    let role = strict ? match[2].toLowerCase() : ""
+    if (!rest) return null
+    const roles = [
+      ["menu item", "menuitem"], ["menuitem", "menuitem"], ["radio button", "radio"],
+      ["radio", "radio"], ["check box", "checkbox"], ["checkbox", "checkbox"],
+      ["button", "button"], ["link", "link"], ["tab", "tab"], ["switch", "switch"],
+      ["toggle", "switch"],
+    ]
+    if (!role) {
+      for (const [label, value] of roles) {
+        const pattern = new RegExp("\\s+" + label.replace(/ /g, "\\s+") + "$", "i")
+        if (pattern.test(rest)) {
+          role = value
+          rest = rest.replace(pattern, "").trim()
+          break
+        }
+      }
+      const leading = rest.match(/^(button|link|tab|checkbox|check box|radio(?: button)?|menu ?item|menuitem|switch|toggle)\s+(.+)$/i)
+      if (leading) {
+        role = roles.find(([label]) => label === leading[1].toLowerCase())?.[1] || ""
+        rest = leading[2].trim()
+      }
+    }
+    if (/^to\s+/i.test(rest)) return null
+    rest = rest.replace(/^on\s+/i, "").replace(/^(?:named|called|labeled|labelled)\s+/i, "").trim()
+      .replace(/^["'`]+|["'`]+$/g, "").trim()
+    if (!rest || rest.length > 100) return null
+    if (/^(?:it|that|this|here|there|on|to|the)$/i.test(rest)) return null
+    const args = { name: rest }
+    if (role) args.role = role
+    return args
+  }
+
   // Chooses the local tool for a GPT-Live client delegation. GPT-Live decides
   // when backend help is needed; the app maps the spoken request onto one of
   // its existing tools (or asks OpenCode by default).
@@ -1106,6 +1266,36 @@
       ) {
         return { name: "media", args: { action: "previous", ...withApp } }
       }
+    }
+
+    if (isWindows) {
+      if (
+        /\b(?:what(?:'s| is)|which)\s+(?:the\s+)?(?:active|current|front)\s+window\b/.test(lower)
+        || /\bwhat\s+window\s+is\s+(?:open|active|in front)\b/.test(lower)
+        || /\bwhat\s+app\s+is\s+(?:open|active|in front)\b/.test(lower)
+        || /\bwhat\s+am\s+i\s+looking\s+at\b/.test(lower)
+      ) {
+        return { name: "desktop", args: { action: "active_window" } }
+      }
+      if (
+        (/\b(?:list|show|what|which)\b[^.]*\b(?:open\s+)?windows?\b/.test(lower)
+          && !/\b(?:active|current|front)\s+window\b/.test(lower))
+      ) {
+        return { name: "desktop", args: { action: "list_windows" } }
+      }
+      if (
+        /\b(?:what|which)\b[^.]*\b(?:buttons?|controls?|links?)\b[^.]*\b(?:on screen|on this window|in this window|here|available|can i click)\b/.test(lower)
+        || /\b(?:list|show)\s+(?:the\s+)?(?:buttons?|controls?|links?)\b/.test(lower)
+        || /\bwhat\s+can\s+i\s+click\b/.test(lower)
+      ) {
+        return { name: "desktop", args: { action: "snapshot" } }
+      }
+      const folderMatch = lower.match(/^(?:please\s+)?open\s+(?:the\s+|my\s+)?(desktop|downloads?|documents?|pictures?|videos?)(?:\s+folder)?[.!?]*$/)
+      if (folderMatch) {
+        return { name: "desktop", args: { action: "open_folder", name: folderMatch[1].toLowerCase() } }
+      }
+      const desktopClick = parseDesktopClick(raw)
+      if (desktopClick) return { name: "desktop", args: { action: "click", ...desktopClick } }
     }
 
     const mapIntent =
@@ -1276,6 +1466,71 @@
     }
     if (isNew && viewerEl.open) viewerEl.close() // it would cover the request
     return isNew
+  }
+
+  function showDesktopApproval(preview) {
+    return new Promise((resolve) => {
+      const el = document.createElement("div")
+      el.className = "approval desktop-approval"
+      const title = document.createElement("div")
+      title.className = "approval-title"
+      title.textContent = "Allow desktop action in " + (preview.app || "this app") + "?"
+      const roleLabels = {
+        button: "button",
+        link: "link",
+        tab: "tab",
+        checkbox: "checkbox",
+        radio: "radio button",
+        menuitem: "menu item",
+        switch: "switch",
+      }
+      const role = roleLabels[preview.role] || preview.role || "control"
+      const lines = [
+        "Action: click " + role + ' "' + (preview.name || "") + '"',
+        "App: " + (preview.app || "Unknown"),
+      ]
+      if (preview.title) lines.push("Window: " + preview.title)
+      if (preview.sensitive) lines.push("Warning: this control name looks sensitive. Check it carefully before allowing.")
+      const detail = document.createElement("pre")
+      detail.textContent = lines.join("\n")
+      const buttons = document.createElement("div")
+      buttons.className = "approval-buttons"
+      let timer = null
+      let settled = false
+      const finish = (allow) => {
+        if (settled) return
+        settled = true
+        if (timer) clearTimeout(timer)
+        desktopApprovals.delete(cancel)
+        el.remove()
+        resolve(allow)
+      }
+      const cancel = () => finish(false)
+      desktopApprovals.add(cancel)
+      for (const [label, value, style] of [["Allow once", true, "mb"], ["Reject", false, "mb danger"]]) {
+        const button = document.createElement("button")
+        button.type = "button"
+        button.className = style
+        button.textContent = label
+        button.addEventListener("click", () => {
+          for (const child of buttons.children) child.disabled = true
+          finish(value)
+        })
+        buttons.appendChild(button)
+      }
+      timer = setTimeout(() => finish(false), 90000)
+      el.appendChild(title)
+      el.appendChild(detail)
+      el.appendChild(buttons)
+      approvalsEl.appendChild(el)
+      if (viewerEl.open) viewerEl.close()
+    })
+  }
+
+  function cancelDesktopApprovals() {
+    for (const cancel of [...desktopApprovals]) {
+      try { cancel() } catch {}
+    }
   }
 
   async function handleToolCalls(msg, live) {
@@ -2224,6 +2479,7 @@
   // Ends the call for good: nothing may reopen the microphone after this
   // until the user taps Call.
   function endCall(resetStatus = true) {
+    cancelDesktopApprovals()
     const wasWanted = wantCall
     wantCall = false
     cancelReconnect()

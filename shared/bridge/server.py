@@ -301,9 +301,58 @@ MEDIA_INSTRUCTION = (
     "in Spotify or another media app. Pass app when the user names a player."
 )
 
+DESKTOP_TOOL = {
+    "name": "desktop",
+    "description": (
+        "Inspect and control the active Windows desktop window. Actions: active_window "
+        "reports the app and title in front; list_windows lists open windows; snapshot "
+        "lists clickable controls in the foreground window; open_folder opens Desktop, "
+        "Downloads, Documents, Pictures or Videos; click activates a named control in "
+        "the foreground window after the user approves it with a click."
+    ),
+    "parameters": {
+        "type": "OBJECT",
+        "properties": {
+            "action": {
+                "type": "STRING",
+                "description": "active_window, list_windows, snapshot, open_folder or click.",
+            },
+            "name": {
+                "type": "STRING",
+                "description": (
+                    "Folder name for open_folder (desktop, downloads, documents, "
+                    "pictures, videos) or control name for click."
+                ),
+            },
+            "role": {
+                "type": "STRING",
+                "description": (
+                    "Optional control role for click: button, link, tab, checkbox, "
+                    "radio, menuitem or switch."
+                ),
+            },
+        },
+        "required": ["action"],
+    },
+}
+DESKTOP_INSTRUCTION = (
+    "You also have the desktop tool on this Windows PC. Use active_window or "
+    "list_windows to see what is open; use snapshot to list buttons, links, tabs, "
+    "checkboxes, radios and menu items in the foreground window; use open_folder to "
+    "open Desktop, Downloads, Documents, Pictures or Videos; and use click with the "
+    "control name (and role when known) to activate a control in the foreground "
+    "window. Desktop clicks always show a card the user must click Allow once to "
+    "confirm; tell the user to approve it and never retry a failed click yourself. "
+    "The user may need to switch to the target window before asking."
+)
+
 
 def supports_media():
     return callable(getattr(PLATFORM, "media_control", None))
+
+
+def supports_desktop():
+    return callable(getattr(PLATFORM, "desktop_control", None))
 
 SESSION_PAYLOAD = {
     "model": "gemini-3.8-live",
@@ -455,6 +504,14 @@ def gpt_live_instruction(browser=False):
             "- play, pause, skip to the next or previous track, or check what is "
             "playing in a media app such as Spotify or Edge."
         )
+    if supports_desktop():
+        parts.append(
+            "- use the desktop tool to check the active window or open windows, list "
+            "clickable controls in the foreground window, open common folders, or "
+            "activate a named button, link, tab, checkbox, radio or menu item on "
+            "screen. Desktop clicks need the user's click approval on the card; tell "
+            "them to approve it."
+        )
     if browser:
         parts.append(
             "- list, switch, open, search, close, reload, or go back/forward in "
@@ -568,6 +625,9 @@ def build_session_payload(history=False, resume=None, browser=False):
     if supports_media():
         session["tools"][0]["functionDeclarations"].append(MEDIA_TOOL)
         session["systemInstruction"]["parts"].append({"text": MEDIA_INSTRUCTION})
+    if supports_desktop():
+        session["tools"][0]["functionDeclarations"].append(DESKTOP_TOOL)
+        session["systemInstruction"]["parts"].append({"text": DESKTOP_INSTRUCTION})
     memory = read_user_memory()
     if memory:
         session["systemInstruction"]["parts"].append(
@@ -1869,6 +1929,42 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(400 if "Invalid" in message or "Unknown media action" in message else 502, json.dumps({"error": message}))
             else:
                 self._send(200, json.dumps({"ok": True, "message": message}))
+            return
+
+        if path == "/desktop":
+            control = getattr(PLATFORM, "desktop_control", None)
+            if not callable(control):
+                self._send(400, json.dumps({"error": "Desktop control is not available on this platform."}))
+                return
+            action = body.get("action")
+            if not isinstance(action, str) or not action.strip():
+                self._send(400, json.dumps({"error": "No desktop action specified."}))
+                return
+            allowed = {
+                "prepare_click": ("name", "role"),
+                "execute_click": ("token",),
+                "open_folder": ("folder", "name"),
+            }.get(action, ())
+            params = {key: body[key] for key in allowed if key in body}
+            ok, result = control(action, params)
+            if not ok:
+                message = str(result)
+                if "Invalid" in message or "Unknown" in message or "No " in message and "specified" in message or "Unsupported" in message:
+                    status = 400
+                elif "expired" in message or "already" in message or "changed" in message or "Several" in message or "focus" in message or "own" in message.lower():
+                    status = 409
+                elif "could not find" in message.lower() or "no active window" in message.lower() or "no clickable" in message.lower():
+                    status = 404
+                else:
+                    status = 502
+                self._send(status, json.dumps({"error": message}))
+                return
+            payload = {"ok": True}
+            if isinstance(result, dict):
+                payload.update(result)
+            elif result:
+                payload["message"] = str(result)
+            self._send(200, json.dumps(payload))
             return
 
         if path == "/open-url":
