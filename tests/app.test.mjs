@@ -62,7 +62,7 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extensi
     back: () => window.history.back(),
     el, micDelay, micError: null, streams: [], sockets: [], peers: [], channels: [], opens: [], requests: [], closeDelay: 5,
     platform, popup: null, stored: {}, intervals: {}, unauthorized, voice: null,
-    sessionResponse: null, gptAutoStart: true, micDeniedCalls: 0, mediaStreams: [],
+    sessionResponse: null, gptAutoStart: true, micDeniedCalls: 0, mediaStreams: [], autoplayBlocked: false,
     target: { sessionID: "ses_1", agent: "voice-readonly", directory: "/p/demo" },
     ask: async () => ({ text: "done" }),
   }
@@ -140,7 +140,16 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extensi
     createElement: (tag) => {
       const node = new Element(tag)
       if (tag === "audio") {
-        node.play = () => { node.played = true; return Promise.resolve() }
+        node.muted = false
+        node.volume = 1
+        node.paused = false
+        node.play = () => {
+          if (env.autoplayBlocked && !node.muted) {
+            return Promise.reject(Object.assign(new Error("Autoplay blocked"), { name: "NotAllowedError" }))
+          }
+          node.played = true
+          return Promise.resolve()
+        }
         node.pause = () => { node.paused = true }
       }
       return node
@@ -900,12 +909,35 @@ test("GPT-Live connects over WebRTC when Gemini is not available", async () => {
   assert.equal(app.peer().closed, true)
 })
 
-test("GPT-Live remote audio uses WebRTC's stream and a muted media sink", async () => {
+test("GPT-Live remote audio plays through a media element on WebRTC's stream", async () => {
   const app = bootGpt("windows", {})
   await app.call()
   const remoteTrack = { kind: "audio", enabled: true }
   const remoteStream = { id: "realtimeapi", getTracks: () => [remoteTrack] }
   app.peer().ontrack({ track: remoteTrack, streams: [remoteStream] })
+  await sleep(5)
+  const sink = app.document.body.children.find((child) => child.tag === "audio")
+  assert.ok(sink)
+  assert.equal(sink.srcObject, remoteStream)
+  assert.equal(sink.muted, false)
+  assert.equal(sink.played, true)
+  assert.ok(sink.volume > 0 && sink.volume <= 1)
+  assert.equal(app.mediaStreams.includes(remoteStream), false)
+  app.el("end").click()
+  await sleep(15)
+  assert.equal(sink.paused, true)
+  assert.equal(sink.srcObject, null)
+  assert.equal(app.document.body.children.includes(sink), false)
+})
+
+test("GPT-Live falls back to a muted sink and Web Audio when autoplay is blocked", async () => {
+  const app = bootGpt("windows", {})
+  app.autoplayBlocked = true
+  await app.call()
+  const remoteTrack = { kind: "audio", enabled: true }
+  const remoteStream = { id: "realtimeapi", getTracks: () => [remoteTrack] }
+  app.peer().ontrack({ track: remoteTrack, streams: [remoteStream] })
+  await sleep(10)
   const sink = app.document.body.children.find((child) => child.tag === "audio")
   assert.ok(sink)
   assert.equal(sink.srcObject, remoteStream)
@@ -913,10 +945,6 @@ test("GPT-Live remote audio uses WebRTC's stream and a muted media sink", async 
   assert.equal(sink.played, true)
   assert.equal(app.mediaStreams.includes(remoteStream), true)
   app.el("end").click()
-  await sleep(15)
-  assert.equal(sink.paused, true)
-  assert.equal(sink.srcObject, null)
-  assert.equal(app.document.body.children.includes(sink), false)
 })
 
 test("GPT-Live transcript deltas appear and speaking returns to listening", async () => {

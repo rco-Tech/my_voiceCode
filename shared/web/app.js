@@ -94,6 +94,10 @@
     return 5 + ((p - 0.5) / 0.5) * 5
   }
 
+  function elementVolume(pct) {
+    return Math.max(0, Math.min(1, gainForVolume(pct) / 6))
+  }
+
   function applyVolume(pct) {
     volPct = Math.max(0, Math.min(100, Math.round(pct)))
     if (volEl) volEl.value = String(volPct)
@@ -105,6 +109,9 @@
       try {
         playGain.gain.setTargetAtTime(gainForVolume(volPct), playCtx.currentTime, 0.03)
       } catch {}
+    }
+    if (remoteSink) {
+      try { remoteSink.volume = elementVolume(volPct) } catch {}
     }
     dbg("volume " + volPct + "% -> gain " + gainForVolume(volPct).toFixed(3))
   }
@@ -429,6 +436,39 @@
     }
     stickToBottom(stick)
     scheduleSave()
+  }
+
+  function connectRemoteWebAudio(stream) {
+    if (!playCtx || remoteSource) return
+    try {
+      remoteSource = playCtx.createMediaStreamSource(stream)
+      remoteSource.connect(playGain || playCtx.destination)
+      dbg("remote audio connected via Web Audio")
+    } catch (error) {
+      dbg("remote audio error " + (error.message || error))
+    }
+  }
+
+  function ensureGptAudio() {
+    if (!active || liveEngine !== "gpt-live") return
+    if (playCtx && playCtx.state === "suspended") playCtx.resume().catch(() => {})
+    if (remoteSink && remoteSink.paused) {
+      const played = remoteSink.play()
+      if (played && typeof played.then === "function") {
+        played.then(() => {
+          if (remoteSink && !remoteSink.muted) dbg("remote audio resumed")
+        }).catch((error) => {
+          if (!remoteSink || !remoteStream) return
+          dbg("media element retry blocked (" + (error.message || error) + "); using Web Audio")
+          if (!remoteSink.muted) {
+            remoteSink.muted = true
+            connectRemoteWebAudio(remoteStream)
+            const mutedPlay = remoteSink.play()
+            if (mutedPlay && typeof mutedPlay.catch === "function") mutedPlay.catch(() => {})
+          }
+        })
+      }
+    }
   }
 
   function finishRole(role) {
@@ -1461,8 +1501,12 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
       resumeCall()
+      ensureGptAudio()
       void refreshTarget()
     }
+  })
+  document.addEventListener("pointerdown", () => {
+    if (wantCall && active) ensureGptAudio()
   })
 
   function openHelperTab() {
@@ -1652,6 +1696,7 @@
       gptClosing = false
       showError("")
       dbg("voice session started")
+      ensureGptAudio()
       flushGptLateResults()
       if (muted) setStatus("Muted", "")
       else setIdleStatus()
@@ -1681,6 +1726,7 @@
     if (type === "session.output_transcript.delta") {
       const delta = typeof msg.delta === "string" ? msg.delta : ""
       if (!delta) return
+      ensureGptAudio()
       const start = Number(msg.start_ms)
       const end = Number(msg.end_ms)
       if (gptLastOutputEnd !== null && Number.isFinite(start) && start - gptLastOutputEnd > 2000) {
@@ -1759,29 +1805,35 @@
       if (!stream) return
       remoteStream = stream
       if (!remoteSink) {
-        // Chromium only starts feeding a remote WebRTC audio track once a media
-        // element renders it. Keep a muted sink attached so the Web Audio
-        // output chain receives the decoded samples without doubling the sound.
+        // Play the remote WebRTC stream with a normal media element (standard
+        // WebRTC playback, independent of AudioContext state). If autoplay is
+        // blocked, fall back to a muted element plus Web Audio.
         try {
-          remoteSink = document.createElement("audio")
-          remoteSink.autoplay = true
-          remoteSink.muted = true
-          remoteSink.playsInline = true
-          remoteSink.srcObject = stream
-          document.body.appendChild(remoteSink)
-          const played = remoteSink.play()
-          if (played && typeof played.catch === "function") played.catch((error) => dbg("remote sink " + (error.message || error)))
+          const sink = document.createElement("audio")
+          remoteSink = sink
+          sink.autoplay = true
+          sink.playsInline = true
+          sink.srcObject = stream
+          sink.volume = elementVolume(volPct)
+          document.body.appendChild(sink)
+          dbg("remote audio attached")
+          const played = sink.play()
+          if (played && typeof played.then === "function") {
+            played.then(() => {
+              if (!live() || remoteSink !== sink) return
+              dbg("remote audio playing via media element")
+            }).catch((error) => {
+              if (!live() || remoteSink !== sink) return
+              dbg("media element playback blocked (" + (error.message || error) + "); using Web Audio")
+              sink.muted = true
+              connectRemoteWebAudio(stream)
+              const mutedPlay = sink.play()
+              if (mutedPlay && typeof mutedPlay.catch === "function") mutedPlay.catch(() => {})
+            })
+          }
         } catch (error) {
           dbg("remote sink error " + (error.message || error))
         }
-      }
-      if (remoteSource) return
-      try {
-        remoteSource = playCtx.createMediaStreamSource(stream)
-        remoteSource.connect(playGain || playCtx.destination)
-        dbg("remote audio connected")
-      } catch (error) {
-        dbg("remote audio error " + (error.message || error))
       }
     }
     pc.onconnectionstatechange = () => {
