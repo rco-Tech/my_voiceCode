@@ -50,6 +50,10 @@ Click the toolbar button to open the side panel.
 
 ## Control
 
+- **Version badge** — the side panel header shows the extension version next to
+  **my voiceCode** (for example `v48`). It comes from the manifest version, so
+  if it doesn't change after updating the extension, reload it at
+  `edge://extensions`.
 - **Toolbar icon** — opens the side panel (Chrome/Edge side panel behavior).
 - **↗** in the header — opens the app in its own popup window, independent of
   the original browser window.
