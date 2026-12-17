@@ -237,11 +237,11 @@ def _list_start_apps():
     return apps
 
 
-def start_apps():
+def start_apps(refresh=False):
     """Installed Start-menu apps (desktop and Store), cached for a day."""
     cache_file = storage() / "start-apps-cache.json"
     cached = _read_app_cache(cache_file)
-    if cached is not None and time.time() - cached["time"] < APP_CACHE_MAX_AGE:
+    if not refresh and cached is not None and time.time() - cached["time"] < APP_CACHE_MAX_AGE:
         return cached["apps"]
     try:
         apps = _list_start_apps()
@@ -284,6 +284,14 @@ def open_app(app):
     except Exception as error:  # noqa: BLE001
         return False, str(error)
     matches = _match_apps(apps, name)
+    if not matches:
+        # The cache may predate an app installed or registered since it was
+        # written, so check the Start menu again before reporting a miss.
+        try:
+            apps = start_apps(refresh=True)
+        except Exception as error:  # noqa: BLE001
+            return False, str(error)
+        matches = _match_apps(apps, name)
     if not matches:
         return False, f"I could not find an installed app called {name}."
     if len(matches) > 1:

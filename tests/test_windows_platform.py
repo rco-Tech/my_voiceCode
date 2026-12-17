@@ -168,11 +168,12 @@ class WindowsAppsTest(unittest.TestCase):
         self.state = Path(temp.name) / "state"
         self.windows.configure(self.state)
         self.commands = []
+        self.apps = list(APPS)
 
         def fake(command, timeout, cwd=None):
             self.commands.append(command)
             if command[0] == "powershell.exe":
-                return subprocess.CompletedProcess(command, 0, json.dumps(APPS), "")
+                return subprocess.CompletedProcess(command, 0, json.dumps(self.apps), "")
             if command[0] == "explorer.exe":
                 # explorer.exe exits with 1 even when it worked.
                 return subprocess.CompletedProcess(command, 1, "", "")
@@ -209,6 +210,24 @@ class WindowsAppsTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("could not find", message)
         self.assertEqual(self.explorer_calls(), [])
+
+    def test_a_newly_installed_app_refreshes_a_cached_list_on_a_miss(self):
+        self.assertEqual(self.windows.open_app("Edge"), (True, "Opened Microsoft Edge."))
+        self.assertEqual(len(self.powershell_calls()), 1)
+        self.apps = APPS + [
+            {"Name": "Spotify", "AppID": "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"}
+        ]
+        self.assertEqual(self.windows.open_app("Spotify"), (True, "Opened Spotify."))
+        self.assertEqual(
+            self.explorer_calls()[-1],
+            ["explorer.exe", "shell:AppsFolder\\SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"],
+        )
+        self.assertEqual(len(self.powershell_calls()), 2)
+        # The refreshed list is cached, so later opens do not list apps again.
+        self.assertEqual(self.windows.open_app("Spotify"), (True, "Opened Spotify."))
+        self.assertEqual(len(self.powershell_calls()), 2)
+        cached = json.loads((self.state / "start-apps-cache.json").read_text(encoding="utf-8"))
+        self.assertIn("Spotify", [item["name"] for item in cached["apps"]])
 
     def test_paths_and_arguments_are_refused_before_anything_runs(self):
         for bad in (r"C:\Windows\System32\cmd.exe", "notepad /a", "chrome; calc", "  "):
