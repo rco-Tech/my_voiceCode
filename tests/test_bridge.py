@@ -56,6 +56,7 @@ class BridgeTest(unittest.TestCase):
         self.queue_prompt_on_timeout = False
         self.deliver_inbox_on_wait = False
         self.inbox = []
+        self.voice_worker = "ses_voice"
         self.platform = bridge.load_platform("android")
         self.platform.configure(self.home)
         for patch in (
@@ -64,6 +65,7 @@ class BridgeTest(unittest.TestCase):
             mock.patch.object(self.platform, "run_cmd", self.fake_command),
             mock.patch.object(bridge, "TOKEN_FILE", self.home / "bridge-token"),
             mock.patch.object(bridge, "CHOSEN_FILE", self.home / "chosen-session"),
+            mock.patch.object(bridge, "VOICE_SESSION_FILE", self.home / "voice-session.json"),
             mock.patch.object(bridge, "MEMORY_FILE", self.home / "memory.md"),
             mock.patch.object(bridge.Path, "home", lambda: self.home),
             mock.patch.object(bridge.Handler, "log_message", lambda *args: None),
@@ -105,6 +107,10 @@ class BridgeTest(unittest.TestCase):
             elif path.startswith("/api/session?"):
                 rows = self.sessions if self.listed_sessions is None else self.listed_sessions
                 data = [{"agent": self.agent, **row} for row in rows]
+            elif path.endswith("/fork"):
+                data = {"id": self.voice_worker}
+            elif path == "/api/session" and command[2] == "post":
+                data = {"id": "ses_new_voice", "location": {"directory": "/p"}}
             elif path.endswith("/prompt"):
                 try:
                     body = json.loads(command[command.index("--data") + 1])
@@ -129,11 +135,14 @@ class BridgeTest(unittest.TestCase):
             elif "/message?" in path:
                 data = list(reversed(self.history))
             elif path == "/api/session/ses_child":
-                data = {"id": "ses_child", "parentID": "ses_1", "agent": "explore"}
+                data = {"id": "ses_child", "parentID": self.voice_worker, "agent": "explore"}
             elif path.startswith("/api/session/") and path.count("/") == 3:
                 session_id = path.rsplit("/", 1)[1]
-                row = next((row for row in self.sessions if row.get("id") == session_id), None)
-                data = {"agent": self.agent, **row} if row else {}
+                if session_id == self.voice_worker:
+                    data = {"id": self.voice_worker, "location": {"directory": "/p"}}
+                else:
+                    row = next((row for row in self.sessions if row.get("id") == session_id), None)
+                    data = {"agent": self.agent, **row} if row else {}
         return subprocess.CompletedProcess(command, 0, json.dumps({"data": data}), "")
 
     def request(self, method, path, body=None, paired=True, **headers):
@@ -324,10 +333,37 @@ class BridgeTest(unittest.TestCase):
 
     # Target
 
-    def test_prompt_goes_to_the_displayed_session(self):
+    def test_prompt_runs_in_a_voice_session_forked_from_the_target(self):
         status, data = self.ask()
         self.assertEqual((status, data["state"], data["text"]), (200, "done", "done"))
-        self.assertEqual(self.prompts()[0][3], "/api/session/ses_1/prompt")
+        self.assertEqual(self.prompts()[0][3], f"/api/session/{self.voice_worker}/prompt")
+        forks = [c for c in self.commands if len(c) > 3 and c[3].endswith("/fork")]
+        self.assertEqual(forks[-1][3], "/api/session/ses_1/fork")
+        self.assertTrue((self.home / "voice-session.json").is_file())
+
+    def test_voice_session_is_reused_for_later_asks(self):
+        self.assertEqual(self.ask()[1]["text"], "done")
+        self.assertEqual(self.ask()[1]["text"], "done")
+        forks = [c for c in self.commands if len(c) > 3 and c[3].endswith("/fork")]
+        self.assertEqual(len(forks), 1)
+        self.assertEqual(
+            [c[3] for c in self.prompts()],
+            [f"/api/session/{self.voice_worker}/prompt"] * 2,
+        )
+
+    def test_voice_worker_is_hidden_from_the_session_picker_and_target(self):
+        self.sessions = [
+            {"id": "ses_1", "title": "Main", "location": {"directory": "/p"}, "time": {"updated": 1}},
+        ]
+        self.assertEqual(self.ask()[1]["text"], "done")
+        self.sessions = [
+            {"id": "ses_1", "title": "Main", "location": {"directory": "/p"}, "time": {"updated": 1}},
+            {"id": self.voice_worker, "title": "Voice assistant", "location": {"directory": "/p"}, "time": {"updated": 99}},
+        ]
+        self.active = []
+        self.assertEqual(self.target()["sessionID"], "ses_1")
+        listed = json.loads(self.request("GET", "/sessions")[1])
+        self.assertNotIn(self.voice_worker, [item["sessionID"] for item in listed["sessions"]])
 
     def test_nothing_is_sent_if_the_target_changed(self):
         self.agent = "build"
