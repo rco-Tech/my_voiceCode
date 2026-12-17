@@ -1,5 +1,19 @@
 /* Side-panel tweaks for the narrow browser column; shared UI stays the same. */
-#version { display: none; }
+#version {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: .02em;
+  line-height: 1.5;
+  color: #8fc7ff;
+  background: #0e1c2c;
+  border: 1px solid #1e4166;
+  border-radius: 999px;
+  vertical-align: middle;
+  white-space: nowrap;
+}
 h1 { font-size: 17px; }
 .head-actions { gap: 4px; }
 #ext-settings, #ext-popout {

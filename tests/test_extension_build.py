@@ -41,9 +41,12 @@ class ExtensionBuildTest(unittest.TestCase):
             page = (out / "sidepanel.html").read_text(encoding="utf-8")
             self.assertIn('src="extension-boot.js"', page)
             self.assertIn('href="extension.css"', page)
+            self.assertIn('id="version"', page)
             self.assertNotIn("/app.js", page)
             self.assertNotIn("/manifest.webmanifest", page)
             self.assertNotIn('href="/icons/', page)
+            css = (out / "extension.css").read_text(encoding="utf-8")
+            self.assertNotRegex(css, r"#version\s*\{[^}]*display\s*:\s*none")
             self.assertEqual(
                 (out / "app.js").read_bytes(),
                 (REPO / "shared" / "web" / "app.js").read_bytes(),
