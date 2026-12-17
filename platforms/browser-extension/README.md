@@ -52,7 +52,7 @@ Click the toolbar button to open the side panel.
 ## Control
 
 - **Version badge** — the side panel header shows the extension version next to
-  **my voiceCode** (for example `v52`). It comes from the manifest version, so
+  **my voiceCode** (for example `v53`). It comes from the manifest version, so
   if it doesn't change after updating the extension, reload it at
   `edge://extensions`.
 - **Toolbar icon** — opens the side panel (Chrome/Edge side panel behavior).
@@ -70,10 +70,12 @@ Click the toolbar button to open the side panel.
   - “Open example.com” / “Search for the weather”
   - “Reload this tab”, “Go back”, “Close this tab”
 - **Microphone picker** — the **Mic** dropdown in the app lists input devices (after permission is granted) and switches microphones during a call or before **Local voice**. The call pill shows the live input level; if it stays at `Mic 0%`, choose another microphone or check Windows/headset mute.
-- **Local voice (Whisper)** — the **Local voice** button transcribes one command locally
-  (audio never leaves the PC for transcription), runs it through the same local tool router
-  (including the `desktop` and `media` tools) and speaks the result with browser speech
-  synthesis. It works offline for local tools; OpenCode requests still go through the bridge.
+- **Local voice (Whisper)** — the **Local voice** button stays active as a continuous
+  listening toggle until you click **Stop local** again: it transcribes each spoken
+  command locally (audio never leaves the PC for transcription), runs it through the same
+  local tool router (including the `desktop` and `media` tools), speaks the result with
+  browser speech synthesis, then listens again automatically. It works offline for local
+  tools; OpenCode requests still go through the bridge.
 - **Media playback** — on Windows, **“Pause the music”**, **“Next track”**,
   **“Previous track”**, **“Play music on Spotify”**, or **“What’s playing?”**
   control Spotify or browser media through Windows System Media Transport

@@ -138,6 +138,11 @@ test("the background worker toggles the action panel, forwards commands and sets
   port.send({ type: "status", text: "Listening", cls: "live" })
   assert.equal(state.badge, "ON")
   assert.match(state.title, /Listening/)
+  port.send({ type: "status", text: "Listening (local)…", cls: "live" })
+  assert.equal(state.badge, "ON")
+  assert.match(state.title, /Listening \(local\)/)
+  port.send({ type: "status", text: "Transcribing…", cls: "speaking" })
+  assert.equal(state.badge, "…")
 
   await state.command[0]("toggle-mute")
   assert.equal(JSON.stringify(port.sent.at(-1)), JSON.stringify({ type: "command", command: "toggle-mute" }))

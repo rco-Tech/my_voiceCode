@@ -271,7 +271,15 @@
   let localStream = null
   let localCtx = null
   let localNode = null
+  let localSource = null
   let localChunks = []
+  let localPreRoll = []
+  let localLoudCount = 0
+  let localQuietCount = 0
+  let localSpeechMs = 0
+  let localStarted = false
+  let localSpeechTimer = null
+  let localSpeechDone = null
   let gptSpeakTimer = null
   let gptSessionClosed = false
   let gptClosing = false
@@ -1542,7 +1550,37 @@
     return bytesToBase64(bytes)
   }
 
+  function resetLocalListening() {
+    localChunks = []
+    localPreRoll = []
+    localLoudCount = 0
+    localQuietCount = 0
+    localSpeechMs = 0
+    localStarted = false
+  }
+
+  function finishLocalSpeech(cancel = false) {
+    if (localSpeechTimer) {
+      clearTimeout(localSpeechTimer)
+      localSpeechTimer = null
+    }
+    const done = localSpeechDone
+    localSpeechDone = null
+    if (done) done()
+    if (cancel) {
+      try {
+        if (window.speechSynthesis && typeof window.speechSynthesis.cancel === "function") {
+          window.speechSynthesis.cancel()
+        }
+      } catch {}
+    }
+  }
+
   function stopLocalCapture() {
+    if (localSource) {
+      try { localSource.disconnect() } catch {}
+      localSource = null
+    }
     if (localNode) {
       localNode.port.onmessage = null
       try { localNode.disconnect() } catch {}
@@ -1557,6 +1595,7 @@
       localStream = null
     }
     localVoiceActive = false
+    resetLocalListening()
   }
 
   function updateLocalVoiceButton() {
@@ -1567,11 +1606,19 @@
     else localVoiceBtn.classList.remove("active")
   }
 
+  function beginLocalListening(token) {
+    if (token !== localVoiceToken || !localVoiceActive) return
+    localVoiceBusy = false
+    resetLocalListening()
+    updateLocalVoiceButton()
+    setStatus("Listening (local)…", "live")
+  }
+
   function cancelLocalVoice() {
     localVoiceToken++
+    finishLocalSpeech(true)
     stopLocalCapture()
     localVoiceBusy = false
-    localChunks = []
     updateLocalVoiceButton()
   }
 
@@ -1583,23 +1630,47 @@
       .replace(/https?:\/\/\S+/g, " link ")
       .replace(/\s+/g, " ")
       .trim()
-    if (!phrase) return
+    if (!phrase) return Promise.resolve()
     if (phrase.length > 800) phrase = phrase.slice(0, 800) + "…"
     const synth = window.speechSynthesis
     const Utterance = window.SpeechSynthesisUtterance
     if (!synth || typeof Utterance !== "function") {
       dbg("speechSynthesis unavailable")
-      return
+      return Promise.resolve()
     }
+    finishLocalSpeech()
     try {
       if (typeof synth.cancel === "function") synth.cancel()
-      const utterance = new Utterance(phrase)
-      utterance.volume = Math.max(0, Math.min(1, volPct / 100))
-      utterance.rate = 1
-      synth.speak(utterance)
-    } catch (error) {
-      dbg("local speech error " + (error.message || error))
-    }
+    } catch {}
+    return new Promise((resolve) => {
+      let settled = false
+      const done = () => {
+        if (settled) return
+        settled = true
+        if (localSpeechDone === done) {
+          localSpeechDone = null
+          if (localSpeechTimer) {
+            clearTimeout(localSpeechTimer)
+            localSpeechTimer = null
+          }
+        }
+        resolve()
+      }
+      localSpeechDone = done
+      try {
+        const utterance = new Utterance(phrase)
+        utterance.volume = Math.max(0, Math.min(1, volPct / 100))
+        utterance.rate = 1
+        utterance.onend = done
+        utterance.onerror = done
+        // Some browsers/extensions never fire onend; resume listening anyway.
+        localSpeechTimer = setTimeout(done, Math.min(15000, Math.max(1200, phrase.length * 65)))
+        synth.speak(utterance)
+      } catch (error) {
+        dbg("local speech error " + (error.message || error))
+        done()
+      }
+    })
   }
 
   async function runLocalTranscript(text, token) {
@@ -1616,16 +1687,16 @@
         if (token !== localVoiceToken) return
         if (outcome.error) {
           showError(outcome.error)
-          speakLocal("OpenCode failed. " + outcome.error)
+          await speakLocal("OpenCode failed. " + outcome.error)
         } else if (outcome.result) {
-          speakLocal(outcome.result)
+          await speakLocal(outcome.result)
         }
       } catch (error) {
         if (token !== localVoiceToken) return
         const message = error.message || String(error)
         showError(message)
         addToolLine("OpenCode: " + message)
-        speakLocal(message)
+        await speakLocal(message)
       }
       return
     }
@@ -1638,17 +1709,16 @@
     const response = (result && result.response) || {}
     if (response.error) {
       showError(response.error)
-      speakLocal(response.error)
+      await speakLocal(response.error)
     } else if (response.result) {
-      speakLocal(response.result)
+      await speakLocal(response.result)
     }
   }
 
   async function finishLocalUtterance(token) {
-    if (token !== localVoiceToken || !localVoiceActive) return
+    if (token !== localVoiceToken || !localVoiceActive || localVoiceBusy) return
     const chunks = localChunks
-    localChunks = []
-    stopLocalCapture()
+    resetLocalListening()
     localVoiceBusy = true
     updateLocalVoiceButton()
     setStatus("Transcribing…", "speaking")
@@ -1659,7 +1729,6 @@
       const text = String(data.text || "").trim()
       if (!text) {
         showError("Local Whisper did not hear a command. Try again.")
-        setStatus("Ready", "")
         return
       }
       dbg("local transcript: " + text.slice(0, 140))
@@ -1668,27 +1737,22 @@
       finishRole("user")
       setStatus("Working…", "speaking")
       await runLocalTranscript(text, token)
-      if (token === localVoiceToken) setStatus("Ready", "")
     } catch (error) {
       if (token !== localVoiceToken) return
       const message = error.message || String(error)
       showError(message)
       dbg("local voice error " + message)
       setStatus("Error", "error")
-      speakLocal(message)
+      await speakLocal(message)
     } finally {
-      if (token === localVoiceToken) {
-        localVoiceBusy = false
-        updateLocalVoiceButton()
-      }
+      beginLocalListening(token)
     }
   }
 
   async function toggleLocalVoice() {
     if (localVoiceActive) {
-      localVoiceToken++
-      stopLocalCapture()
-      updateLocalVoiceButton()
+      cancelLocalVoice()
+      showError("")
       setStatus("Ready", "")
       return
     }
@@ -1723,46 +1787,42 @@
       await ctx.audioWorklet.addModule("/mic-worklet.js")
       await ctx.resume()
       if (token !== localVoiceToken) {
-        stopLocalCapture()
+        if (localCtx === ctx) stopLocalCapture()
+        else {
+          try { ctx.close() } catch {}
+        }
         return
       }
-      const source = ctx.createMediaStreamSource(stream)
+      localSource = ctx.createMediaStreamSource(stream)
       const node = new AudioWorkletNode(ctx, "mic", { channelCount: 1, channelCountMode: "explicit" })
       localNode = node
-      source.connect(node)
+      localSource.connect(node)
       node.connect(ctx.destination)
-      localChunks = []
-      const preRoll = []
-      let loudCount = 0
-      let quietCount = 0
-      let speechMs = 0
-      let started = false
       localVoiceActive = true
-      localVoiceBusy = false
-      updateLocalVoiceButton()
-      setStatus("Listening (local)…", "live")
+      beginLocalListening(token)
       node.port.onmessage = (event) => {
-        if (token !== localVoiceToken || !localVoiceActive) return
+        if (token !== localVoiceToken || !localVoiceActive || localVoiceBusy) return
         const chunk = new Int16Array(event.data.slice(0))
         const loud = localIsLoud(chunk)
-        if (!started) {
-          preRoll.push(chunk)
-          if (preRoll.length > 12) preRoll.shift()
-          loudCount = loud ? loudCount + 1 : 0
-          if (loudCount >= 3) {
-            started = true
-            localChunks = preRoll.slice()
-            quietCount = 0
-            speechMs = 0
+        if (!localStarted) {
+          localPreRoll.push(chunk)
+          if (localPreRoll.length > 12) localPreRoll.shift()
+          localLoudCount = loud ? localLoudCount + 1 : 0
+          if (localLoudCount >= 3) {
+            localStarted = true
+            localChunks = localPreRoll.slice()
+            localPreRoll = []
+            localQuietCount = 0
+            localSpeechMs = 0
             dbg("local voice speech detected")
           }
           return
         }
         localChunks.push(chunk)
-        speechMs += 40
-        if (loud) quietCount = 0
-        else quietCount++
-        if (quietCount >= 22 || speechMs >= 15000) void finishLocalUtterance(token)
+        localSpeechMs += 40
+        if (loud) localQuietCount = 0
+        else localQuietCount++
+        if (localQuietCount >= 22 || localSpeechMs >= 15000) void finishLocalUtterance(token)
       }
     } catch (error) {
       if (token !== localVoiceToken) return
@@ -1780,7 +1840,7 @@
       const message = error.message || String(error)
       showError(message)
       dbg("local voice start error " + message)
-      speakLocal(message)
+      void speakLocal(message)
       setStatus("Error", "error")
     }
   }
@@ -2974,6 +3034,34 @@
     }
   }
 
+  async function switchLocalMicrophone() {
+    const token = localVoiceToken
+    try {
+      const stream = await getMicStream()
+      if (token !== localVoiceToken || !localVoiceActive || !localCtx || !localNode) {
+        for (const track of stream.getTracks()) track.stop()
+        return
+      }
+      if (localSource) {
+        try { localSource.disconnect() } catch {}
+      }
+      if (localStream) {
+        for (const track of localStream.getTracks()) track.stop()
+      }
+      localStream = stream
+      logMicTrack(stream)
+      void refreshMicDevices()
+      localSource = localCtx.createMediaStreamSource(stream)
+      localSource.connect(localNode)
+      resetLocalListening()
+      dbg("switched microphone during local voice")
+    } catch (error) {
+      if (token === localVoiceToken && localVoiceActive) {
+        showError("Could not switch microphone: " + (error.message || error))
+      }
+    }
+  }
+
   if (micDeviceSelect) {
     micDeviceSelect.addEventListener("change", () => {
       micDeviceId = micDeviceSelect.value || ""
@@ -2982,7 +3070,9 @@
         else localStorage.removeItem("voice-mic-id")
       } catch {}
       dbg("microphone selection changed")
-      if (localVoiceActive || localVoiceBusy) {
+      if (localVoiceActive && localCtx && localNode) {
+        void switchLocalMicrophone()
+      } else if (localVoiceActive || localVoiceBusy) {
         cancelLocalVoice()
         showError("Microphone changed — click Local voice again to use it.")
       } else if (active && micStream && micCtx && processor) {

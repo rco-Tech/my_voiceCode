@@ -24,7 +24,7 @@ function setBadge(text, cls) {
   if (cls === "error") {
     badge = "!"
     color = "#e05252"
-  } else if (status === "Listening") {
+  } else if (status === "Listening" || status.startsWith("Listening (local)")) {
     badge = "ON"
     color = "#2fbf71"
   } else if (status === "Speaking") {
@@ -33,7 +33,7 @@ function setBadge(text, cls) {
   } else if (status === "Muted") {
     badge = "M"
     color = "#8fa1b8"
-  } else if (["Working…", "Connecting…", "Reconnecting…", "Microphone…"].includes(status)) {
+  } else if (status === "Working…" || status.startsWith("Starting local") || status.startsWith("Transcribing") || ["Connecting…", "Reconnecting…", "Microphone…"].includes(status)) {
     badge = "…"
     color = "#e0b45a"
   } else if (status === "Paused") {

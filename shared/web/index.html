@@ -408,7 +408,7 @@
       <button id="end" class="mb danger" type="button" disabled>End</button>
     </div>
     <div class="vol-row"><span aria-hidden="true">🔊</span><input id="vol" type="range" min="0" max="100" step="5" value="50" aria-label="Playback volume" /><span id="vol-label">50%</span></div>
-    <div class="live-meta"><button id="beep" class="mini" type="button">Test sound</button><button id="local-voice" class="mini" type="button" title="Use local Whisper speech recognition (works offline)">Local voice</button><select id="mic-device" class="mini mic-device" aria-label="Microphone" title="Microphone" hidden></select><span id="sent-label"></span></div>
+    <div class="live-meta"><button id="beep" class="mini" type="button">Test sound</button><button id="local-voice" class="mini" type="button" title="Always listen with local Whisper (works offline) — click again to stop">Local voice</button><select id="mic-device" class="mini mic-device" aria-label="Microphone" title="Microphone" hidden></select><span id="sent-label"></span></div>
 
     <div id="extras" class="extras" hidden>
       <button id="test" class="secondary">Test reply</button>
@@ -424,6 +424,6 @@
   <div class="viewer-bar"><button id="viewer-close" class="mb secondary" type="button">Close</button></div>
 </dialog>
 <!-- The one place the version is set. The header and service worker read it from here. -->
-<script src="/app.js?v=52"></script>
+<script src="/app.js?v=53"></script>
 </body>
 </html>

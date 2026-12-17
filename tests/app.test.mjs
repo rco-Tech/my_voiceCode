@@ -63,6 +63,7 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extensi
     el, micDelay, micError: null, streams: [], sockets: [], peers: [], channels: [], opens: [], requests: [], closeDelay: 5,
     platform, popup: null, stored: {}, intervals: {}, unauthorized, voice: null, devices, micConstraints: [],
     sessionResponse: null, gptAutoStart: true, micDeniedCalls: 0, mediaStreams: [], autoplayBlocked: false,
+    holdSpeech: false, speech: null,
     target: { sessionID: "ses_1", agent: "voice-readonly", directory: "/p/demo" },
     ask: async () => ({ text: "done" }),
     spoken: [],
@@ -241,7 +242,11 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extensi
     },
     speechSynthesis: {
       cancel() {},
-      speak(utterance) { env.spoken.push(utterance) },
+      speak(utterance) {
+        env.spoken.push(utterance)
+        if (env.holdSpeech) env.speech = utterance
+        else if (typeof utterance.onend === "function") utterance.onend()
+      },
     },
   })
   if (extension) {
@@ -685,7 +690,7 @@ test("the microphone picker falls back to the default when the saved device is m
   assert.equal(app.el("mic-device").children[0].textContent, "Mic: default")
 })
 
-test("Local voice transcribes with local Whisper, runs local tools and speaks the reply", async () => {
+test("Local voice transcribes with local Whisper, runs local tools and stays listening until stopped", async () => {
   const app = boot({ platform: "windows" })
   app.transcribe = { ok: true, text: "open downloads folder" }
   await sleep(10) // no call: local voice must work without a Gemini/GPT-Live session
@@ -696,8 +701,13 @@ test("Local voice transcribes with local Whisper, runs local tools and speaks th
   assert.equal(app.requests.some((r) => r.path === "/whisper?warm=1"), true)
   const loud = new Int16Array(640).fill(2500)
   const quiet = new Int16Array(640)
-  for (let i = 0; i < 3; i++) app.mic.port.onmessage({ data: loud.buffer.slice(0) })
-  for (let i = 0; i < 22; i++) app.mic.port.onmessage({ data: quiet.buffer.slice(0) })
+  const speakOnce = () => {
+    for (let i = 0; i < 3; i++) app.mic.port.onmessage({ data: loud.buffer.slice(0) })
+    for (let i = 0; i < 22; i++) app.mic.port.onmessage({ data: quiet.buffer.slice(0) })
+  }
+  speakOnce()
+  // Audio that arrives while the command is being handled is ignored.
+  speakOnce()
   await sleep(40)
   assert.equal(app.transcribeCalls.length, 1)
   const wav = Buffer.from(app.transcribeCalls[0].audio, "base64")
@@ -706,14 +716,86 @@ test("Local voice transcribes with local Whisper, runs local tools and speaks th
   assert.equal(wav.readUInt16LE(22), 1)
   assert.equal(wav.length > 44, true)
   assert.deepEqual(app.desktopCalls.at(-1), { action: "open_folder", folder: "downloads" })
-  assert.equal(app.el("status").textContent, "Ready")
-  assert.equal(app.el("local-voice").textContent, "Local voice")
+  // After answering it listens again automatically and the toggle stays on.
+  assert.equal(app.el("status").textContent, "Listening (local)…")
+  assert.equal(app.el("local-voice").textContent, "Stop local")
+  assert.equal(app.openMics(), 1)
   assert.match(app.el("transcript").textContent, /open downloads folder/)
   assert.equal(app.spoken.length > 0, true)
   assert.match(app.spoken.at(-1).text, /Opened Downloads folder\./)
+  // A second command works without pressing the button again.
+  speakOnce()
+  await sleep(40)
+  assert.equal(app.transcribeCalls.length, 2)
+  assert.equal(app.desktopCalls.length, 2)
+  assert.match(app.el("status").textContent, /Listening \(local\)/)
+  // Pressing the button again stops listening and closes the microphone.
+  app.el("local-voice").click()
+  await sleep(10)
+  assert.equal(app.el("status").textContent, "Ready")
+  assert.equal(app.el("local-voice").textContent, "Local voice")
+  assert.equal(app.openMics(), 0)
   // It never opened a live Gemini/GPT-Live session.
   assert.equal(app.requests.some((r) => r.path === "/voice"), false)
   assert.equal(app.requests.some((r) => r.path === "/session"), false)
+})
+
+test("Local voice stays paused while its reply is spoken, then listens again", async () => {
+  const app = boot({ platform: "windows" })
+  app.holdSpeech = true
+  app.transcribe = { ok: true, text: "open downloads folder" }
+  await sleep(10)
+  app.el("local-voice").click()
+  await sleep(20)
+  const loud = new Int16Array(640).fill(2500)
+  const quiet = new Int16Array(640)
+  const speakOnce = () => {
+    for (let i = 0; i < 3; i++) app.mic.port.onmessage({ data: loud.buffer.slice(0) })
+    for (let i = 0; i < 22; i++) app.mic.port.onmessage({ data: quiet.buffer.slice(0) })
+  }
+  speakOnce()
+  await sleep(40)
+  assert.equal(app.transcribeCalls.length, 1)
+  assert.ok(app.speech)
+  assert.equal(app.el("status").textContent, "Working…")
+  // Reply audio must not trigger another command while it is speaking.
+  speakOnce()
+  await sleep(20)
+  assert.equal(app.transcribeCalls.length, 1)
+  app.speech.onend()
+  await sleep(20)
+  assert.equal(app.el("status").textContent, "Listening (local)…")
+  speakOnce()
+  await sleep(40)
+  assert.equal(app.transcribeCalls.length, 2)
+  app.el("local-voice").click()
+  await sleep(10)
+  assert.equal(app.openMics(), 0)
+})
+
+test("changing the microphone during Local voice keeps it listening on the new device", async () => {
+  const devices = [
+    { kind: "audioinput", deviceId: "mic-k66", label: "Microphone (K66)" },
+    { kind: "audioinput", deviceId: "mic-g433", label: "Microphone (G433 Gaming Headset)" },
+  ]
+  const app = boot({ platform: "windows", devices })
+  await sleep(20)
+  app.el("local-voice").click()
+  await sleep(20)
+  assert.equal(app.el("local-voice").textContent, "Stop local")
+  assert.equal(app.openMics(), 1)
+  app.el("mic-device").value = "mic-g433"
+  app.el("mic-device").fire("change")
+  await sleep(20)
+  assert.equal(app.el("local-voice").textContent, "Stop local")
+  assert.equal(app.el("status").textContent, "Listening (local)…")
+  assert.equal(app.micConstraints.length, 2)
+  assert.equal(app.micConstraints[1].audio.deviceId.exact, "mic-g433")
+  assert.equal(app.openMics(), 1)
+  assert.equal(app.stored["voice-mic-id"], "mic-g433")
+  app.el("local-voice").click()
+  await sleep(10)
+  assert.equal(app.openMics(), 0)
 })
 
 test("Local voice reports when local Whisper is not installed without using the microphone", async () => {
