@@ -139,6 +139,7 @@ class WindowsInstallTest(unittest.TestCase):
             "icons/icon-192.png", "python-path.txt", "voice-web.cmd", "voice-web.ps1",
             "voice-web-stop.cmd", "voice-web-stop.ps1", "voice-common.ps1",
             "uninstall.cmd", "uninstall.ps1", "tts-plugin.ts", "tts-on.cmd", "tts-off.cmd",
+            "THIRD_PARTY_NOTICES.md",
         ):
             with self.subTest(name=name):
                 self.assertTrue((self.install_dir / name).is_file(), name)

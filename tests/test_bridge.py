@@ -6,6 +6,7 @@ Run: python -m unittest discover -s tests
 import http.client
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -190,6 +191,7 @@ class BridgeTest(unittest.TestCase):
             ("POST", "/open-file"),
             ("POST", "/permission"),
             ("POST", "/call"),
+            ("POST", "/desktop"),
         ):
             with self.subTest(path=path):
                 status, text, _ = self.request(method, path, paired=False)
@@ -243,7 +245,9 @@ class BridgeTest(unittest.TestCase):
             self.assertNotIn("Termux", text)
             names = lambda session: [d["name"] for d in session["tools"][0]["functionDeclarations"]]
             self.assertNotIn("media", names(bridge.build_session_payload()["session"]))
+            self.assertNotIn("desktop", names(bridge.build_session_payload()["session"]))
             self.assertNotIn("check what is playing", bridge.build_gpt_session_payload()["instructions"])
+            self.assertNotIn("desktop tool", bridge.build_gpt_session_payload()["instructions"])
             self.assertIn("on the user's Mac", bridge.gpt_live_instruction())
 
     def test_pythonw_writes_to_a_log_file(self):
@@ -705,6 +709,92 @@ class BridgeTest(unittest.TestCase):
         self.assertIn("not available", json.loads(text)["error"])
         self.assertEqual(self.request("POST", "/media", {"action": "play"}, paired=False)[0], 401)
 
+    def test_desktop_tool_is_added_only_on_windows(self):
+        names = lambda session: [d["name"] for d in session["tools"][0]["functionDeclarations"]]
+        android = bridge.build_session_payload()["session"]
+        self.assertNotIn("desktop", names(android))
+        self.assertNotIn("desktop tool", bridge.build_gpt_session_payload()["instructions"])
+        windows = bridge.load_platform("windows")
+        with mock.patch.object(bridge, "PLATFORM", windows):
+            session = bridge.build_session_payload()["session"]
+            self.assertIn("desktop", names(session))
+            self.assertTrue(any("desktop tool" in part["text"] for part in session["systemInstruction"]["parts"]))
+            self.assertIn("desktop tool", bridge.build_gpt_session_payload()["instructions"])
+            self.assertIn("click approval", bridge.build_gpt_session_payload()["instructions"])
+
+    def test_desktop_endpoint_runs_windows_desktop_actions(self):
+        windows = bridge.load_platform("windows")
+        snapshot = {
+            "ok": True,
+            "app": "Notepad",
+            "title": "Untitled - Notepad",
+            "controls": [{"role": "button", "name": "Save"}],
+        }
+        with mock.patch.object(bridge, "PLATFORM", windows), mock.patch.object(
+            windows, "desktop_control", return_value=(True, snapshot)
+        ) as desktop:
+            status, text, _ = self.request("POST", "/desktop", {"action": "snapshot"})
+            self.assertEqual((status, json.loads(text)["controls"]), (200, snapshot["controls"]))
+            desktop.assert_called_once_with("snapshot", {})
+
+            # The bridge forwards only its allowed fields to the platform.
+            desktop.reset_mock()
+            desktop.return_value = (True, {"token": "tok_1", "preview": {"app": "Notepad", "role": "button", "name": "Save"}})
+            status, text, _ = self.request(
+                "POST", "/desktop", {"action": "prepare_click", "name": "Save", "role": "button", "approved": True}
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(text)["token"], "tok_1")
+            desktop.assert_called_once_with("prepare_click", {"name": "Save", "role": "button"})
+
+            desktop.return_value = (True, {"message": 'Clicked the button "Save" in Notepad.'})
+            status, text, _ = self.request("POST", "/desktop", {"action": "execute_click", "token": "tok_1"})
+            self.assertEqual((status, json.loads(text)["message"]), (200, 'Clicked the button "Save" in Notepad.'))
+            desktop.assert_called_with("execute_click", {"token": "tok_1"})
+
+            desktop.return_value = (False, "Unknown desktop action: dance.")
+            status, text, _ = self.request("POST", "/desktop", {"action": "dance"})
+            self.assertEqual((status, json.loads(text)["error"]), (400, "Unknown desktop action: dance."))
+
+            desktop.return_value = (False, "Several controls match Save: button \"Save\", button \"Save as\". Nothing was clicked.")
+            status, text, _ = self.request("POST", "/desktop", {"action": "prepare_click", "name": "Save"})
+            self.assertEqual(status, 409)
+
+            desktop.return_value = (False, "I could not find a control named Cancel in this window.")
+            status, text, _ = self.request("POST", "/desktop", {"action": "prepare_click", "name": "Cancel"})
+            self.assertEqual(status, 404)
+
+            desktop.return_value = (False, "Desktop automation helper failed.")
+            status, text, _ = self.request("POST", "/desktop", {"action": "snapshot"})
+            self.assertEqual(status, 502)
+
+            desktop.reset_mock()
+            for bad in ({}, {"action": 3}):
+                self.assertEqual(self.request("POST", "/desktop", bad)[0], 400)
+            desktop.assert_not_called()
+
+        status, text, _ = self.request("POST", "/desktop", {"action": "snapshot"})
+        self.assertEqual(status, 400)
+        self.assertIn("not available", json.loads(text)["error"])
+
+    def test_desktop_endpoint_never_lets_the_model_approve(self):
+        windows = bridge.load_platform("windows")
+        with mock.patch.object(bridge, "PLATFORM", windows), mock.patch.object(
+            windows, "desktop_control", return_value=(True, {"ok": True})
+        ) as desktop:
+            self.request(
+                "POST", "/desktop",
+                {"action": "prepare_click", "name": "Save", "approved": True, "token": "forged"},
+            )
+            self.request("POST", "/desktop", {"action": "execute_click", "approved": True, "token": "x"})
+        self.assertEqual(
+            desktop.call_args_list,
+            [
+                mock.call("prepare_click", {"name": "Save"}),
+                mock.call("execute_click", {"token": "x"}),
+            ],
+        )
+
     # Voice engines (Gemini and GPT-Live)
 
     def test_voice_endpoint_picks_an_available_engine(self):
@@ -883,6 +973,21 @@ class RunCmdTest(unittest.TestCase):
         script = "import sys; sys.stdout.buffer.write(b'ok \\xff end')"
         result = REAL_RUN_CMD([sys.executable, "-c", script], 20)
         self.assertEqual(result.stdout, "ok \ufffd end")
+
+    def test_stdin_and_environment_can_be_passed(self):
+        script = (
+            "import os, sys; "
+            "print(os.environ.get('VOICE_TEST_VAR', ''), end='|'); "
+            "print(sys.stdin.read().strip())"
+        )
+        result = REAL_RUN_CMD(
+            [sys.executable, "-c", script],
+            20,
+            input_text="hello café\n",
+            env=dict(os.environ, VOICE_TEST_VAR="value"),
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.strip(), "value|hello café")
 
     def test_a_timeout_stops_the_whole_process_tree(self):
         with tempfile.TemporaryDirectory() as folder:

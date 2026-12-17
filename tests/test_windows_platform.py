@@ -77,6 +77,11 @@ class WindowsWordingTest(unittest.TestCase):
         self.assertTrue(callable(getattr(self.windows, "media_control", None)))
         self.assertFalse(callable(getattr(self.android, "media_control", None)))
 
+    def test_desktop_control_is_windows_only(self):
+        self.assertTrue(callable(getattr(self.windows, "desktop_control", None)))
+        self.assertFalse(callable(getattr(self.android, "desktop_control", None)))
+        self.assertFalse(callable(getattr(bridge.load_platform("macos"), "desktop_control", None)))
+
 
 class WindowsOpencodeTest(unittest.TestCase):
     def setUp(self):
@@ -169,7 +174,8 @@ class WindowsAppsTest(unittest.TestCase):
         self.windows = bridge.load_platform("windows")
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.state = Path(temp.name) / "state"
+        self.root = Path(temp.name)
+        self.state = self.root / "state"
         self.windows.configure(self.state)
         self.commands = []
         self.apps = list(APPS)
@@ -256,6 +262,23 @@ class WindowsAppsTest(unittest.TestCase):
         self.assertIsNone(self.windows.notify_call(True, True))
         self.assertIsNone(self.windows.notify_call(False))
         self.assertEqual(self.commands, [])
+
+    def test_known_folder_and_settings_shortcuts(self):
+        folder = self.root / "Downloads"
+        folder.mkdir()
+        with mock.patch.object(self.windows, "_known_folder_path", return_value=folder), mock.patch.object(
+            self.windows, "_launch_explorer_path"
+        ) as launch:
+            self.assertEqual(self.windows.open_app("downloads"), (True, "Opened Downloads folder."))
+            launch.assert_called_once_with(folder)
+            self.assertEqual(self.windows.open_app("my downloads folder"), (True, "Opened Downloads folder."))
+        with mock.patch.object(self.windows.os, "startfile", create=True) as start:
+            self.assertEqual(self.windows.open_app("Windows Settings"), (True, "Opened Windows Settings."))
+            start.assert_called_once_with("ms-settings:")
+        with mock.patch.object(self.windows, "_known_folder_path", return_value=self.root / "missing"):
+            ok, message = self.windows.open_app("pictures")
+        self.assertFalse(ok)
+        self.assertIn("not found", message)
 
 
 class WindowsMediaTest(unittest.TestCase):
@@ -466,6 +489,232 @@ class WindowsOpenFileTest(unittest.TestCase):
         resolved, error = self.windows.resolve_path(r"C:\Windows\win.ini", base_dir="C:\\")
         self.assertIsNone(resolved)
         self.assertIn("Only files", error)
+
+
+class WindowsDesktopTest(unittest.TestCase):
+    def setUp(self):
+        self.windows = bridge.load_platform("windows")
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.window = "a" * 64
+        self.controls = [
+            self.control("b" * 64, "button", "Save", 10, 20, 80, 24),
+            self.control("c" * 64, "button", "Save as", 100, 20, 80, 24),
+            self.control("d" * 64, "checkbox", "Wrap line", 100, 60, 90, 20),
+            self.control("e" * 64, "button", "Delete", 200, 20, 80, 24),
+            self.control("f" * 64, "menuitem", "File", 0, 0, 40, 20),
+        ]
+        self.snapshot = {
+            "ok": True,
+            "window": self.window,
+            "hwnd": 4321,
+            "app": "Notepad",
+            "title": "Untitled - Notepad",
+            "controls": list(self.controls),
+        }
+
+    def control(self, cid, role, name, x, y, width, height):
+        return {"id": cid, "role": role, "name": name, "x": x, "y": y, "width": width, "height": height}
+
+    def test_snapshot_filters_controls_and_hides_sensitive_names(self):
+        raw = dict(self.snapshot)
+        raw["controls"] = list(self.controls) + [
+            self.control("1" * 64, "button", "Password", 0, 0, 20, 20),
+            self.control("2" * 64, "button", "person@example.com", 0, 0, 20, 20),
+            self.control("3" * 64, "button", "token: 123456", 0, 0, 20, 20),
+            self.control("4" * 64, "button", "A" * 97, 0, 0, 20, 20),
+            self.control("5" * 64, "button", "Bad", 0, 0, 0, 20),
+            self.control("6" * 64, "edit", "Name", 0, 0, 20, 20),
+            self.control("not-a-hash", "button", "Broken", 0, 0, 20, 20),
+            self.controls[0],
+        ]
+        with mock.patch.object(self.windows, "_run_desktop_uia", return_value=(raw, None)) as uia:
+            ok, result = self.windows.desktop_control("snapshot")
+        self.assertTrue(ok)
+        self.assertEqual((result["app"], result["title"]), ("Notepad", "Untitled - Notepad"))
+        self.assertEqual(
+            [item["name"] for item in result["controls"]],
+            ["Save", "Save as", "Wrap line", "Delete", "File"],
+        )
+        uia.assert_called_once_with("snapshot")
+
+    def test_snapshot_refuses_own_assistant_window(self):
+        raw = dict(self.snapshot, title="my voiceCode", app="msedge")
+        with mock.patch.object(self.windows, "_run_desktop_uia", return_value=(raw, None)):
+            ok, message = self.windows.desktop_control("snapshot")
+        self.assertFalse(ok)
+        self.assertIn("my voiceCode", message)
+
+    def test_active_window_and_list_windows(self):
+        info = {"hwnd": 1, "app": "Notepad", "title": "Untitled - Notepad"}
+        with mock.patch.object(self.windows, "_foreground_info", return_value=info):
+            self.assertEqual(
+                self.windows.desktop_control("active_window")[1],
+                {"app": "Notepad", "title": "Untitled - Notepad"},
+            )
+        windows = [{"app": "Notepad", "title": "Untitled - Notepad", "active": True}]
+        with mock.patch.object(self.windows, "_collect_windows", return_value=windows):
+            self.assertEqual(self.windows.desktop_control("list_windows"), (True, {"windows": windows}))
+        with mock.patch.object(self.windows, "_foreground_info", return_value=None):
+            ok, message = self.windows.desktop_control("active_window")
+        self.assertFalse(ok)
+        self.assertIn("No active window", message)
+
+    def test_prepare_click_matches_and_execute_refocuses_and_verifies(self):
+        activate_calls = []
+        focused = []
+
+        def fake_uia(mode, timeout=8, **fields):
+            if mode == "snapshot":
+                return dict(self.snapshot), None
+            activate_calls.append(fields)
+            return {"ok": True, "message": "activated"}, None
+
+        with mock.patch.object(self.windows, "_run_desktop_uia", side_effect=fake_uia), mock.patch.object(
+            self.windows, "_focus_target_window", side_effect=lambda hwnd: focused.append(hwnd) or True
+        ), mock.patch.object(self.windows.time, "sleep"):
+            ok, prepared = self.windows.desktop_control("prepare_click", {"name": "Save"})
+            self.assertTrue(ok, prepared)
+            preview = prepared["preview"]
+            self.assertEqual(
+                preview,
+                {
+                    "action": "click",
+                    "app": "Notepad",
+                    "title": "Untitled - Notepad",
+                    "role": "button",
+                    "name": "Save",
+                    "sensitive": False,
+                },
+            )
+            self.assertNotIn("control", preview)
+            self.assertTrue(prepared["token"])
+            ok, result = self.windows.desktop_control(
+                "execute_click", {"token": prepared["token"]}
+            )
+            self.assertEqual((ok, result), (True, {"message": 'Clicked the button "Save" in Notepad.'}))
+            self.assertEqual(focused, [4321])
+            self.assertEqual(len(activate_calls), 1)
+            sent = activate_calls[0]
+            self.assertEqual((sent["window"], sent["x"], sent["y"]), (self.window, 50, 32))
+            self.assertEqual(sent["control"]["id"], "b" * 64)
+            self.assertEqual(sent["control"]["name"], "Save")
+            # A token works once only.
+            ok, again = self.windows.desktop_control(
+                "execute_click", {"token": prepared["token"]}
+            )
+        self.assertFalse(ok)
+        self.assertIn("expired", again)
+
+    def test_prepare_click_role_alias_sensitivity_and_ambiguity(self):
+        with mock.patch.object(self.windows, "_run_desktop_uia", return_value=(dict(self.snapshot), None)):
+            ok, prepared = self.windows.desktop_control(
+                "prepare_click", {"name": "File", "role": "menu item"}
+            )
+            self.assertTrue(ok)
+            self.assertEqual((prepared["preview"]["role"], prepared["preview"]["name"]), ("menuitem", "File"))
+
+            ok, prepared = self.windows.desktop_control(
+                "prepare_click", {"name": "Delete", "role": "button"}
+            )
+            self.assertTrue(ok)
+            self.assertTrue(prepared["preview"]["sensitive"])
+
+            # Exact names win over a longer name containing them.
+            ok, prepared = self.windows.desktop_control("prepare_click", {"name": "Save", "role": "button"})
+            self.assertTrue(ok)
+            self.assertEqual(prepared["preview"]["name"], "Save")
+
+            ok, message = self.windows.desktop_control("prepare_click", {"name": "Sa", "role": "button"})
+            self.assertFalse(ok)
+            self.assertIn("Several controls match", message)
+            self.assertIn('button "Save"', message)
+            self.assertIn('button "Save as"', message)
+
+            ok, message = self.windows.desktop_control("prepare_click", {"name": "Save", "role": "checkbox"})
+            self.assertFalse(ok)
+            self.assertIn("could not find", message)
+
+            ok, message = self.windows.desktop_control("prepare_click", {"name": "Cancel"})
+            self.assertFalse(ok)
+            self.assertIn("could not find", message)
+
+    def test_prepare_click_validation_and_own_window(self):
+        with mock.patch.object(self.windows, "_run_desktop_uia") as uia:
+            for payload in ({}, {"name": ""}, {"name": "Bad\nName"}, {"name": "Save", "role": 3}):
+                self.assertFalse(self.windows.desktop_control("prepare_click", payload)[0])
+            uia.assert_not_called()
+        with mock.patch.object(self.windows, "_run_desktop_uia") as uia:
+            ok, message = self.windows.desktop_control(
+                "prepare_click", {"name": "Save", "role": "widget"}
+            )
+            self.assertFalse(ok)
+            self.assertIn("Unsupported control role", message)
+            uia.assert_not_called()
+        raw = dict(self.snapshot, title="my voiceCode")
+        with mock.patch.object(self.windows, "_run_desktop_uia", return_value=(raw, None)):
+            ok, message = self.windows.desktop_control("prepare_click", {"name": "Save"})
+        self.assertFalse(ok)
+        self.assertIn("my voiceCode", message)
+
+    def test_execute_click_never_runs_when_focus_or_verification_fails(self):
+        with mock.patch.object(
+            self.windows, "_run_desktop_uia", return_value=(dict(self.snapshot), None)
+        ), mock.patch.object(self.windows, "_focus_target_window", return_value=False):
+            ok, prepared = self.windows.desktop_control("prepare_click", {"name": "Save"})
+            self.assertTrue(ok)
+            with mock.patch.object(self.windows, "_run_desktop_uia") as uia:
+                ok, message = self.windows.desktop_control(
+                    "execute_click", {"token": prepared["token"]}
+                )
+            self.assertFalse(ok)
+            self.assertIn("focus", message)
+            uia.assert_not_called()
+
+        with mock.patch.object(
+            self.windows, "_run_desktop_uia", return_value=(dict(self.snapshot), None)
+        ), mock.patch.object(self.windows, "_focus_target_window", return_value=True), mock.patch.object(
+            self.windows.time, "sleep"
+        ):
+            ok, prepared = self.windows.desktop_control("prepare_click", {"name": "Save"})
+            self.assertTrue(ok)
+            with mock.patch.object(
+                self.windows,
+                "_run_desktop_uia",
+                return_value=(None, "The active window changed. Nothing was clicked."),
+            ):
+                ok, message = self.windows.desktop_control(
+                    "execute_click", {"token": prepared["token"]}
+                )
+            self.assertFalse(ok)
+            self.assertIn("active window changed", message)
+            # The token was consumed even though the action failed.
+            ok, message = self.windows.desktop_control(
+                "execute_click", {"token": prepared["token"]}
+            )
+            self.assertFalse(ok)
+            self.assertIn("expired", message)
+
+    def test_open_folder_action_and_validation(self):
+        folder = self.root / "Downloads"
+        folder.mkdir()
+        with mock.patch.object(self.windows, "_known_folder_path", return_value=folder), mock.patch.object(
+            self.windows, "_launch_explorer_path"
+        ) as launch:
+            ok, result = self.windows.desktop_control("open_folder", {"folder": "downloads"})
+            self.assertEqual((ok, result), (True, {"message": "Opened Downloads folder."}))
+            launch.assert_called_once_with(folder)
+        with mock.patch.object(self.windows, "_known_folder_path", return_value=self.root / "missing"):
+            ok, message = self.windows.desktop_control("open_folder", {"name": "desktop"})
+        self.assertFalse(ok)
+        self.assertIn("not found", message)
+        self.assertFalse(self.windows.desktop_control("open_folder", {})[0])
+        self.assertFalse(self.windows.desktop_control("dance")[0])
+        self.assertFalse(self.windows.desktop_control("", {})[0])
+        self.assertFalse(self.windows.desktop_control("snapshot", "not a dict")[0])
+        self.assertFalse(self.windows.desktop_control("execute_click", {"token": 7})[0])
+        self.assertFalse(self.windows.desktop_control("execute_click", {"token": "no-such"})[0])
 
 
 if __name__ == "__main__":

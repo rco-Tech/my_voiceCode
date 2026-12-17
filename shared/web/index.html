@@ -192,6 +192,7 @@
     overflow-wrap: anywhere;
   }
   .approval-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .approval pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
   .viewer {
     width: 100%;
@@ -407,6 +408,6 @@
   <div class="viewer-bar"><button id="viewer-close" class="mb secondary" type="button">Close</button></div>
 </dialog>
 <!-- The one place the version is set. The header and service worker read it from here. -->
-<script src="/app.js?v=49"></script>
+<script src="/app.js?v=50"></script>
 </body>
 </html>

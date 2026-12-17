@@ -33,7 +33,9 @@ user `PATH`.
 
 - `bridge_platform.py` — Windows platform module for the shared bridge: runs
   `opencode.exe` directly, opens links, files, folders and Start-menu apps with
-  Windows rules and supplies the Windows wording.
+  Windows rules, controls media sessions, provides the `desktop` tool (UI
+  Automation snapshots and approved control activation; adapted from OpenSky)
+  and supplies the Windows wording.
 - `install.cmd`, `install.ps1`, `uninstall.cmd`, `uninstall.ps1` — per-user
   installer and uninstaller (the `.cmd` wrappers start PowerShell with
   `-ExecutionPolicy Bypass`, so downloaded `.ps1` files are never run directly).
