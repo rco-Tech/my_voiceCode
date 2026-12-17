@@ -17,7 +17,7 @@ mkdir -p "$DEST/icons" "$BIN" "$HOME/.config/opencode/plugins" "$HOME/.termux/bo
 
 install -m 644 "$SHARED/web/index.html" "$SHARED/web/app.js" "$SHARED/web/mic-worklet.js" "$SHARED/web/sw.js" "$SHARED/web/manifest.webmanifest" "$DEST/"
 install -m 755 "$SHARED/bridge/server.py" "$DEST/server.py"
-install -m 644 "$SHARED/bridge/runner.py" "$DEST/runner.py"
+install -m 644 "$SHARED/bridge/runner.py" "$SHARED/bridge/whisper.py" "$DEST/"
 install -m 644 "$HERE/bridge_platform.py" "$DEST/bridge_platform.py"
 install -m 644 "$SHARED/web/icons/"*.png "$SHARED/web/icons/generate.py" "$DEST/icons/"
 

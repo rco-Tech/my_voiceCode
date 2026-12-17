@@ -39,6 +39,7 @@ die() { echo "Install failed: $*"; exit 1; }
 for rel in \
   "shared/bridge/server.py" \
   "shared/bridge/runner.py" \
+  "shared/bridge/whisper.py" \
   "shared/web/index.html" \
   "shared/web/app.js" \
   "shared/web/mic-worklet.js" \
@@ -153,7 +154,7 @@ cp "$SHARED/web/index.html" "$SHARED/web/app.js" "$SHARED/web/mic-worklet.js" \
   "$SHARED/web/sw.js" "$SHARED/web/manifest.webmanifest" "$APPDIR/"
 cp "$SHARED/web/icons/"*.png "$APPDIR/icons/"
 cp "$SHARED/bridge/server.py" "$SHARED/bridge/runner.py" \
-  "$HERE/bridge_platform.py" "$APPDIR/"
+  "$SHARED/bridge/whisper.py" "$HERE/bridge_platform.py" "$APPDIR/"
 cp "$HERE/scripts/voice-web" "$HERE/scripts/voice-web-stop" \
   "$HERE/scripts/tts-on" "$HERE/scripts/tts-off" "$BINDIR/"
 chmod 755 "$BINDIR/voice-web" "$BINDIR/voice-web-stop" "$BINDIR/tts-on" "$BINDIR/tts-off"

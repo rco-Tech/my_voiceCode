@@ -21,6 +21,7 @@ Realtime **voice** for [OpenCode](https://opencode.ai) on Android/Termux, Window
 ## Features
 
 - **Realtime voice conversation** with Gemini 3.8 Live when available, or GPT-Live (`gpt-live-1.1`) over a server-brokered WebRTC session on Windows, macOS and in the browser extension when Gemini is blocked by OpenCode policy. Android keeps using Gemini.
+- **Local voice with Whisper** — an optional **Local voice** button transcribes short spoken commands with a local `whisper.cpp` server, so local tools work without a Gemini/GPT-Live connection and audio stays on the computer. Online, the transcript can still go to OpenCode through the bridge; replies are spoken with the browser's local speech synthesis. See [Local voice (Whisper)](#local-voice-whisper).
 - **Installable PWA (installs as my voiceCode)** with a home-screen icon, dark UI, waveform, and a compact split-screen mode.
 - **Windows installer** — installs for the current user (no admin), adds Start-menu shortcuts and a sign-in bridge starter, and uninstalls without leftovers. `voice-web`, `voice-web --pair`, `voice-web --stop` and `voice-web-stop` match the Android commands.
 - **macOS app** — installs a per-user `~/Applications/my voiceCode.app` bundle, helper commands in `~/.local/bin`, a launch-at-login LaunchAgent, an optional TTS plugin and uninstaller; the Mac app uses the same bridge commands as Windows. See [`platforms/macos/`](platforms/macos/README.md).
@@ -132,9 +133,10 @@ Then:
 
 1. Run `voice-web` from a new terminal (or open **my voiceCode** from the Start menu). It starts the bridge hidden, opens the paired PWA in your default browser and pairs it. `voice-web --pair` prints the link, `voice-web --start` starts the bridge only, and `voice-web --stop` / `voice-web-stop` stop it.
 2. Click **Call**, allow the microphone, and talk.
-3. Install the PWA from Edge/Chrome (*Apps* → *Install this site as an app*) so it has its own window and icon.
-4. Pick the OpenCode session from the list in the header when you have more than one project open.
-5. Uninstall from the Start menu (**Uninstall my voiceCode**) or by running `uninstall.cmd` in the app folder; the uninstaller removes the app, state, shortcuts, the PATH entry and our TTS plugin (your own OpenCode config is left alone).
+3. Optional offline voice: run `whisper-setup` in a new terminal (or `powershell -ExecutionPolicy Bypass -File platforms\windows\scripts\whisper-setup.ps1`) to download the pinned whisper.cpp server and base model into `%LOCALAPPDATA%\my_voiceCode\whisper`; restart the bridge and click **Local voice**.
+4. Install the PWA from Edge/Chrome (*Apps* → *Install this site as an app*) so it has its own window and icon.
+5. Pick the OpenCode session from the list in the header when you have more than one project open.
+6. Uninstall from the Start menu (**Uninstall my voiceCode**) or by running `uninstall.cmd` in the app folder; the uninstaller removes the app, state, shortcuts, the PATH entry and our TTS plugin (your own OpenCode config is left alone).
 
 ### macOS
 
@@ -155,6 +157,15 @@ Then:
 3. In Chrome or Edge choose *Install page as app* (Safari: *Add to Dock*) so it has its own window and icon.
 4. Pick the OpenCode session from the list in the header when you have more than one project open.
 5. Uninstall with `platforms/macos/uninstall.sh` (or `~/Applications/my voiceCode.app/Contents/Resources/bin/uninstall.sh`); it removes the app, state, helpers, LaunchAgent, PATH block and our TTS plugin, leaving your own OpenCode config alone.
+
+### Local voice (Whisper)
+
+The **Local voice** button in the app (next to **Test sound**) records one spoken command on this computer, transcribes it with [whisper.cpp](https://github.com/ggml-org/whisper.cpp), then runs it through the same local tool router as GPT-Live. It does not open a Gemini/GPT-Live session, so local commands (desktop, media, opening apps/folders/files/URLs, browser tabs in the extension) work offline. Requests that need OpenCode still go to the selected OpenCode session through the local bridge (so online they can use a cloud model, and offline they can use a local model if OpenCode has one). Replies and errors are spoken with the browser's built-in `speechSynthesis` voices. Audio is sent only to the local Whisper endpoint and never leaves the PC for transcription.
+
+- **Windows setup:** after installing, run `whisper-setup` (installed in the app folder on your `PATH`) or `powershell -ExecutionPolicy Bypass -File platforms\windows\scripts\whisper-setup.ps1`. It downloads the pinned whisper.cpp `whisper-server.exe`/DLLs and `ggml-base-q5_1.bin` (about 60 MB, SHA-256 verified) into `%LOCALAPPDATA%\my_voiceCode\whisper`. Restart the bridge, reload the page/extension, and click **Local voice** (click **Stop local** or **Clear** to cancel).
+- **macOS / existing whisper.cpp server:** place `whisper-server` and a `ggml-*.bin` model in `~/Library/Application Support/my_voiceCode/whisper` (or set `VOICE_WHISPER_DIR`), or set `VOICE_WHISPER_URL` to a local `whisper.cpp` endpoint such as `http://127.0.0.1:8178/inference`. Optional: `VOICE_WHISPER_BIN`, `VOICE_WHISPER_MODEL`, `VOICE_WHISPER_LANGUAGE` (for example `en`). Only loopback URLs are accepted.
+- **How it speaks:** the bridge exposes `GET /whisper` (status; `?warm=1` starts/warms the local server) and `POST /transcribe` (base64 16 kHz mono WAV). The managed server binds `127.0.0.1` on a random port with a random request path, starts lazily, and stops with the bridge.
+- **Approvals:** local voice uses the same click/tap approval cards as a live call, including **Allow once** for desktop clicks; voice commands never approve actions.
 
 ### Edge / Chrome side panel extension
 
@@ -307,6 +318,7 @@ opencode api post /api/location/reload
 - **User memory:** if `memory.md` exists, up to 6,000 characters of it are sent to the voice model with each new session. On macOS the installer copies a repository `memory.md` into `~/Library/Application Support/my_voiceCode` when the state folder has none yet.
 - The local `/view` route renders files and folder listings only inside the Termux home folder (paths are resolved and checked, previews are capped at 2 MB, and HTML is escaped). Its **Open in default app** button and `POST /open-file` hand validated files to `termux-open` with the appropriate MIME type.
 - **Cloud voice:** microphone audio is sent to the selected voice model (Google Gemini Live, or GPT-Live through OpenCode). On every new session/reconnect, the latest ~12,000 characters of the visible transcript may also be sent as conversation history. Clear in the header starts a new transcript.
+- **Local voice (Whisper):** audio for the **Local voice** button goes only to the local `whisper-server` (managed in `%LOCALAPPDATA%\my_voiceCode\whisper` or an external loopback endpoint); the transcript then follows the same rules as typed/live local tools. `VOICE_WHISPER_URL` is restricted to loopback addresses, and the managed server uses a random request path and is stopped when the bridge exits.
 - Voice provider keys stay in OpenCode's credential store; for Gemini the bridge requests **single-use ephemeral tokens** for each call, and for GPT-Live it brokers the WebRTC session through OpenCode without exposing credentials to the page. No API keys, tokens, logs, PIDs, or caches are committed (`.gitignore`).
 - `ask_opencode` sends prompts to your **sole running** OpenCode session, or the **latest** one if there is no single active session. It can edit files or run tools under your OpenCode permissions; the voice assistant is *instructed* to confirm destructive changes — see [Permissions](#permissions).
 - The helper tab and page only talk to localhost and the selected voice transport; extension origin requests require the pairing token header.
@@ -375,6 +387,8 @@ Tested with **OpenCode v2.2.7** using V2 permission syntax (`agents.<name>.permi
 | Windows: voice says it can’t find an app | Use its Start-menu name, or answer which of the several matches it asks about. |
 | Windows: `desktop` says it can’t find a control | Switch to the target app first, make sure the control is visible and named, or ask for a `snapshot` of the window. Custom-drawn apps may expose few UI Automation controls. |
 | Windows: `desktop` says the target changed / can’t focus | Keep the target window open and click **Allow once** promptly. If the control or foreground window changes before approval, nothing is clicked; switch back and ask again. Elevated windows cannot be controlled from a standard-privilege app. |
+| Local voice says Whisper is not installed | Run `whisper-setup` (Windows) or put `whisper-server` + a `ggml-*.bin` model in the state `whisper` folder; or set `VOICE_WHISPER_URL` to a local whisper.cpp `/inference` endpoint. Restart the bridge afterwards. |
+| Local voice hears nothing / misses commands | Bring the microphone close, wait for “Listening (local)…”, and speak clearly; the clip ends after about one second of silence. Try `VOICE_WHISPER_MODEL` with a larger model or set `VOICE_WHISPER_LANGUAGE=en`. |
 | macOS: `voice-web: command not found` | Open a new terminal (or run `source ~/.zshrc`) to pick up `~/.local/bin`, or run `~/Applications/my voiceCode.app/Contents/Resources/bin/voice-web`. |
 | macOS: installer says no suitable Python | Install Python from python.org or run `brew install python`; or run the installer with `VOICE_PYTHON=/path/to/python3`. The `/usr/bin/python3` stub is skipped until Command Line Tools are installed. |
 | macOS: “OpenCode was not found” | Install OpenCode (`~/.opencode/bin/opencode`, Homebrew, or on `PATH`), or run the installer/bridge with `VOICE_OPENCODE=/full/path/to/opencode`. |
@@ -390,7 +404,7 @@ my_voiceCode/
 ├── shared/                      # code every platform uses
 │   ├── web/                     # the PWA: index.html, app.js, mic-worklet.js,
 │   │                            #   sw.js, manifest.webmanifest, icons/
-│   ├── bridge/                  # server.py (127.0.0.1:8787), runner.py
+│   ├── bridge/                  # server.py (127.0.0.1:8787), runner.py, whisper.py
 │   └── opencode/opencode.json.example
 ├── platforms/                   # what differs per operating system
 │   ├── android/                 # Termux install.sh, scripts/, OpenCode TTS plugin
@@ -426,7 +440,7 @@ my_voiceCode/
 
 ```bash
 # syntax checks (GitHub runs these and the tests for every pull request)
-python -m py_compile shared/bridge/server.py shared/bridge/runner.py platforms/android/bridge_platform.py platforms/windows/bridge_platform.py platforms/macos/bridge_platform.py
+python -m py_compile shared/bridge/server.py shared/bridge/runner.py shared/bridge/whisper.py platforms/android/bridge_platform.py platforms/windows/bridge_platform.py platforms/macos/bridge_platform.py
 node --check shared/web/app.js
 
 # tests (no OpenCode, Gemini or Android needed; the Windows/macOS installer tests

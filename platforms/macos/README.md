@@ -104,6 +104,12 @@ same `voice-web` scripts, so it can be used without the repository.
 - `install.sh`, `uninstall.sh` — per-user installer/uninstaller.
 - `Info.plist`, `launcher.sh` — app bundle metadata and launcher.
 - `scripts/` — `voice-web`, `voice-web-stop`, `tts-on`, `tts-off`.
+- **Local voice (Whisper)** — the shared page's **Local voice** button uses a local
+  whisper.cpp server. Put `whisper-server` and a `ggml-*.bin` model in
+  `~/Library/Application Support/my_voiceCode/whisper` (or set `VOICE_WHISPER_DIR` /
+  `VOICE_WHISPER_MODEL`), or set `VOICE_WHISPER_URL=http://127.0.0.1:8178/inference`;
+  macOS can install whisper.cpp with Homebrew. Audio stays on the Mac; replies use the
+  browser's local speech synthesis. On Windows `whisper-setup` downloads the files.
 - `opencode/plugins/tts.ts` — optional TTS plugin using `/usr/bin/say` with the
   reply text on standard input (`say -f -`).
 

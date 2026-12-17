@@ -135,11 +135,11 @@ class WindowsInstallTest(unittest.TestCase):
 
         for name in (
             "index.html", "app.js", "mic-worklet.js", "sw.js", "manifest.webmanifest",
-            "server.py", "runner.py", "bridge_platform.py", "icons/icon.ico",
+            "server.py", "runner.py", "whisper.py", "bridge_platform.py", "icons/icon.ico",
             "icons/icon-192.png", "python-path.txt", "voice-web.cmd", "voice-web.ps1",
             "voice-web-stop.cmd", "voice-web-stop.ps1", "voice-common.ps1",
             "uninstall.cmd", "uninstall.ps1", "tts-plugin.ts", "tts-on.cmd", "tts-off.cmd",
-            "THIRD_PARTY_NOTICES.md",
+            "whisper-setup.cmd", "whisper-setup.ps1", "THIRD_PARTY_NOTICES.md",
         ):
             with self.subTest(name=name):
                 self.assertTrue((self.install_dir / name).is_file(), name)

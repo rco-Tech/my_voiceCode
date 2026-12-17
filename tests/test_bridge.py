@@ -192,6 +192,8 @@ class BridgeTest(unittest.TestCase):
             ("POST", "/permission"),
             ("POST", "/call"),
             ("POST", "/desktop"),
+            ("POST", "/transcribe"),
+            ("GET", "/whisper"),
         ):
             with self.subTest(path=path):
                 status, text, _ = self.request(method, path, paired=False)
@@ -794,6 +796,59 @@ class BridgeTest(unittest.TestCase):
                 mock.call("execute_click", {"token": "x"}),
             ],
         )
+
+    def test_whisper_status_and_transcribe_endpoints(self):
+        class FakeWhisper:
+            def __init__(self):
+                self.warm = []
+                self.audio = []
+
+            def status(self, warm=False):
+                self.warm.append(warm)
+                return {"available": True, "kind": "local"}
+
+            def transcribe(self, wav):
+                self.audio.append(wav)
+                return "open downloads folder"
+
+        fake = FakeWhisper()
+        wav = b"RIFF" + b"\x00" * 60
+        import base64
+        with mock.patch.object(bridge, "WHISPER", fake):
+            status, text, _ = self.request("GET", "/whisper")
+            self.assertEqual((status, json.loads(text)), (200, {"available": True, "kind": "local"}))
+            self.assertEqual(fake.warm, [False])
+
+            status, text, _ = self.request("GET", "/whisper?warm=1")
+            self.assertEqual(status, 200)
+            self.assertEqual(fake.warm, [False, True])
+
+            body = {"audio": base64.b64encode(wav).decode("ascii")}
+            status, text, _ = self.request("POST", "/transcribe", body)
+            self.assertEqual((status, json.loads(text)), (200, {"ok": True, "text": "open downloads folder"}))
+            self.assertEqual(fake.audio, [wav])
+
+            for bad in ({}, {"audio": ""}, {"audio": "not base64!"}, {"audio": base64.b64encode(b"hello").decode()}):
+                self.assertEqual(self.request("POST", "/transcribe", bad)[0], 400)
+            self.assertEqual(
+                self.request("POST", "/transcribe", {"audio": "A" * 900_001})[0], 413
+            )
+            self.assertEqual(len(fake.audio), 1)
+
+            fake.status = mock.Mock(side_effect=RuntimeError("boom"))
+            status, text, _ = self.request("GET", "/whisper")
+            self.assertEqual(status, 200)
+            self.assertFalse(json.loads(text)["available"])
+
+            fake.status = mock.Mock(return_value={"available": True, "kind": "local"})
+            fake.transcribe = mock.Mock(side_effect=bridge.WhisperUnavailable("Local Whisper is not installed."))
+            status, text, _ = self.request("POST", "/transcribe", body)
+            self.assertEqual(status, 503)
+            self.assertIn("not installed", json.loads(text)["error"])
+            fake.transcribe = mock.Mock(side_effect=bridge.WhisperError("Whisper returned HTTP 500."))
+            status, text, _ = self.request("POST", "/transcribe", body)
+            self.assertEqual(status, 502)
+            self.assertIn("HTTP 500", json.loads(text)["error"])
 
     # Voice engines (Gemini and GPT-Live)
 

@@ -6,6 +6,7 @@ function calls Gemini makes: talking to the active OpenCode session, opening
 Google Maps, and opening links. Binds to localhost only.
 """
 
+import base64
 import hmac
 import html
 import importlib.util
@@ -29,6 +30,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 from runner import CommandTooLong, run_cmd  # noqa: E402
+from whisper import WhisperError, WhisperService, WhisperUnavailable  # noqa: E402
 
 # When installed, the web page sits next to this file in one folder. In the
 # repository this file is in shared/bridge/ and the page in shared/web/.
@@ -65,6 +67,7 @@ PLATFORM = load_platform(platform_name())
 STATE_DIR = Path(PLATFORM.state_dir(ROOT)).expanduser()
 PLATFORM.configure(STATE_DIR)
 PORT = int(os.environ.get("VOICE_PORT", "8787"))
+WHISPER = WhisperService(STATE_DIR)
 
 ASK_WAIT = 600  # one wait call; repeated until ASK_LIMIT
 ASK_LIMIT = 2 * 60 * 60
@@ -102,7 +105,7 @@ PUBLIC_PATHS = {
     "/apple-touch-icon.png",
     "/apple-touch-icon-precomposed.png",
 }
-QUIET_PATHS = {"/state", "/target", "/sessions", "/health", "/ask", "/voice"}
+QUIET_PATHS = {"/state", "/target", "/sessions", "/health", "/ask", "/voice", "/whisper"}
 MAX_VIEW_BYTES = 2 * 1024 * 1024
 MAX_VIEW_ENTRIES = 500
 MAX_BODY_BYTES = 1024 * 1024
@@ -1701,6 +1704,14 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps(list_sessions()))
         elif path == "/voice":
             self._send(200, json.dumps(choose_voice() or {}))
+        elif path == "/whisper":
+            query = parse_qs(urlparse(self.path).query)
+            warm = query.get("warm", ["0"])[0] == "1"
+            try:
+                info = WHISPER.status(warm=warm)
+            except Exception as error:  # noqa: BLE001
+                info = {"available": False, "kind": "local", "reason": str(error)}
+            self._send(200, json.dumps(info))
         elif path == "/state":
             self._send(200, json.dumps(poll_call()))
         elif path == "/manifest.webmanifest":
@@ -1764,6 +1775,36 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(401, json.dumps({"error": PLATFORM.PAIR_INVALID}))
                 return
             self._send(200, json.dumps({"ok": True}), headers=self._cookie_headers())
+            return
+
+        if path == "/transcribe":
+            audio = body.get("audio")
+            if not isinstance(audio, str) or not audio.strip():
+                self._send(400, json.dumps({"error": "No audio specified."}))
+                return
+            if len(audio) > 900_000:
+                self._send(413, json.dumps({"error": "The audio clip is too long."}))
+                return
+            try:
+                wav = base64.b64decode(audio, validate=True)
+            except Exception:  # noqa: BLE001
+                self._send(400, json.dumps({"error": "Invalid audio."}))
+                return
+            if len(wav) < 44 or not wav.startswith(b"RIFF") or len(wav) > 650_000:
+                self._send(400, json.dumps({"error": "Invalid audio."}))
+                return
+            try:
+                text = WHISPER.transcribe(wav)
+            except WhisperUnavailable as error:
+                self._send(503, json.dumps({"error": str(error)}))
+                return
+            except WhisperError as error:
+                self._send(502, json.dumps({"error": str(error)}))
+                return
+            except Exception as error:  # noqa: BLE001
+                self._send(502, json.dumps({"error": str(error)}))
+                return
+            self._send(200, json.dumps({"ok": True, "text": text}))
             return
 
         if path == "/session":

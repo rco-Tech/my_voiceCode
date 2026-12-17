@@ -65,6 +65,7 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extensi
     sessionResponse: null, gptAutoStart: true, micDeniedCalls: 0, mediaStreams: [], autoplayBlocked: false,
     target: { sessionID: "ses_1", agent: "voice-readonly", directory: "/p/demo" },
     ask: async () => ({ text: "done" }),
+    spoken: [],
   }
   const node = () => new Proxy({ gain: { value: 1, setTargetAtTime() {} } }, {
     get: (object, key) => object[key] ?? (object[key] = key === "then" ? undefined : Object.assign(() => {}, { value: 0 })),
@@ -162,6 +163,11 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extensi
     "/sessions": async () => env.sessions ?? { sessions: [], chosen: null },
     "/target": async () => { await sleep(1); return env.target }, "/state": () => env.state ?? {}, "/call": () => ({}), "/pair": () => ({}),
     "/voice": async () => env.voice ?? { engine: "gemini", model: "gemini-3.8-live", transport: "websocket" },
+    "/whisper?warm=1": async () => env.whisper ?? { available: true, kind: "local" },
+    "/transcribe": async (body) => {
+      env.transcribeCalls = [...(env.transcribeCalls ?? []), body]
+      return env.transcribe ?? { ok: true, text: "open downloads folder" }
+    },
     "/session": () => env.sessionResponse
       ? env.sessionResponse()
       : { data: { transport: { type: "websocket", url: "wss://x.invalid/", token: "t" } } },
@@ -230,6 +236,13 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extensi
       back() { env.backs = (env.backs ?? 0) + 1; this.state = null; window.fire("popstate") },
     },
     open: (...args) => { env.opens.push(args); return env.popup }, focus() {},
+    SpeechSynthesisUtterance: class {
+      constructor(text) { this.text = text; this.volume = 1; this.rate = 1 }
+    },
+    speechSynthesis: {
+      cancel() {},
+      speak(utterance) { env.spoken.push(utterance) },
+    },
   })
   if (extension) {
     const ext = {
@@ -639,6 +652,67 @@ test("the GPT-Live router handles desktop awareness and approved clicks", async 
     true,
   )
   app.el("end").click()
+})
+
+test("Local voice transcribes with local Whisper, runs local tools and speaks the reply", async () => {
+  const app = boot({ platform: "windows" })
+  app.transcribe = { ok: true, text: "open downloads folder" }
+  await sleep(10) // no call: local voice must work without a Gemini/GPT-Live session
+  app.el("local-voice").click()
+  await sleep(20)
+  assert.equal(app.el("local-voice").textContent, "Stop local")
+  assert.equal(app.el("status").textContent, "Listening (local)…")
+  assert.equal(app.requests.some((r) => r.path === "/whisper?warm=1"), true)
+  const loud = new Int16Array(640).fill(2500)
+  const quiet = new Int16Array(640)
+  for (let i = 0; i < 3; i++) app.mic.port.onmessage({ data: loud.buffer.slice(0) })
+  for (let i = 0; i < 22; i++) app.mic.port.onmessage({ data: quiet.buffer.slice(0) })
+  await sleep(40)
+  assert.equal(app.transcribeCalls.length, 1)
+  const wav = Buffer.from(app.transcribeCalls[0].audio, "base64")
+  assert.equal(wav.subarray(0, 4).toString(), "RIFF")
+  assert.equal(wav.readUInt32LE(24), 16000)
+  assert.equal(wav.readUInt16LE(22), 1)
+  assert.equal(wav.length > 44, true)
+  assert.deepEqual(app.desktopCalls.at(-1), { action: "open_folder", folder: "downloads" })
+  assert.equal(app.el("status").textContent, "Ready")
+  assert.equal(app.el("local-voice").textContent, "Local voice")
+  assert.match(app.el("transcript").textContent, /open downloads folder/)
+  assert.equal(app.spoken.length > 0, true)
+  assert.match(app.spoken.at(-1).text, /Opened Downloads folder\./)
+  // It never opened a live Gemini/GPT-Live session.
+  assert.equal(app.requests.some((r) => r.path === "/voice"), false)
+  assert.equal(app.requests.some((r) => r.path === "/session"), false)
+})
+
+test("Local voice reports when local Whisper is not installed without using the microphone", async () => {
+  const app = boot({ platform: "windows" })
+  app.whisper = { available: false, kind: "local", reason: "Local Whisper is not installed." }
+  await sleep(10)
+  app.el("local-voice").click()
+  await sleep(20)
+  assert.match(app.el("error").textContent, /Local Whisper is not installed/)
+  assert.equal(app.el("status").textContent, "Error")
+  assert.equal(app.streams.length, 0)
+  assert.equal(app.el("local-voice").textContent, "Local voice")
+  assert.match(app.spoken.at(-1).text, /Local Whisper is not installed/)
+})
+
+test("Local voice can ask OpenCode and speaks the answer", async () => {
+  const app = boot({ platform: "windows" })
+  app.transcribe = { ok: true, text: "ask opencode what is in the project" }
+  app.ask = async () => ({ text: "It is the my_voiceCode app." })
+  await sleep(10)
+  app.el("local-voice").click()
+  await sleep(20)
+  const loud = new Int16Array(640).fill(2500)
+  const quiet = new Int16Array(640)
+  for (let i = 0; i < 3; i++) app.mic.port.onmessage({ data: loud.buffer.slice(0) })
+  for (let i = 0; i < 22; i++) app.mic.port.onmessage({ data: quiet.buffer.slice(0) })
+  await sleep(80)
+  assert.equal(app.requests.some((r) => r.path === "/ask"), true)
+  assert.match(app.el("transcript").textContent, /my_voiceCode app/)
+  assert.match(app.spoken.at(-1).text, /my_voiceCode app/)
 })
 
 test("without a known target nothing is sent", async () => {
