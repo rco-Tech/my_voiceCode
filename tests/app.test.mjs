@@ -49,7 +49,7 @@ class Element extends Emitter {
   click() { if (!this.disabled) this.fire("click") }
 }
 
-function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extension = null, unauthorized = false } = {}) {
+function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extension = null, unauthorized = false, devices = [] } = {}) {
   const elements = {}
   const el = (id) => (elements[id] ??= new Element(id))
   Object.assign(el("viewer"), {
@@ -61,7 +61,7 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extensi
     frames: () => el("viewer").children.map((frame) => frame.src),
     back: () => window.history.back(),
     el, micDelay, micError: null, streams: [], sockets: [], peers: [], channels: [], opens: [], requests: [], closeDelay: 5,
-    platform, popup: null, stored: {}, intervals: {}, unauthorized, voice: null,
+    platform, popup: null, stored: {}, intervals: {}, unauthorized, voice: null, devices, micConstraints: [],
     sessionResponse: null, gptAutoStart: true, micDeniedCalls: 0, mediaStreams: [], autoplayBlocked: false,
     target: { sessionID: "ses_1", agent: "voice-readonly", directory: "/p/demo" },
     ask: async () => ({ text: "done" }),
@@ -275,14 +275,18 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extensi
     setInterval: (fn, ms) => { env.intervals[ms] = fn; return setInterval(fn, ms).unref() }, clearInterval, btoa, atob, encodeURIComponent,
     console: { log() {} }, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
     localStorage: { getItem: (key) => env.stored[key] ?? null, setItem: (key, value) => { env.stored[key] = value }, removeItem: (key) => { delete env.stored[key] } },
-    navigator: { mediaDevices: { getUserMedia: async () => {
-      await sleep(env.micDelay)
-      if (env.micError) throw env.micError
-      const track = { enabled: true, live: true, stop() { this.live = false } }
-      const stream = { track, getTracks: () => [track], getAudioTracks: () => [track] }
-      env.streams.push(stream)
-      return stream
-    } } },
+    navigator: { mediaDevices: {
+      enumerateDevices: async () => env.devices,
+      getUserMedia: async (constraints) => {
+        env.micConstraints.push(constraints)
+        await sleep(env.micDelay)
+        if (env.micError) throw env.micError
+        const track = { enabled: true, live: true, label: "Test Microphone", getSettings: () => ({ sampleRate: 48000 }), stop() { this.live = false } }
+        const stream = { track, getTracks: () => [track], getAudioTracks: () => [track] }
+        env.streams.push(stream)
+        return stream
+      },
+    } },
     fetch: async (input, options) => {
       let path = String(input)
       const base = "http://127.0.0.1:8787"
@@ -652,6 +656,33 @@ test("the GPT-Live router handles desktop awareness and approved clicks", async 
     true,
   )
   app.el("end").click()
+})
+
+test("the microphone picker lists input devices and passes the chosen device to getUserMedia", async () => {
+  const devices = [
+    { kind: "audioinput", deviceId: "mic-k66", label: "Microphone (K66)" },
+    { kind: "audioinput", deviceId: "mic-g433", label: "Microphone (G433 Gaming Headset)" },
+  ]
+  const app = boot({ platform: "windows", devices })
+  await sleep(20)
+  const select = app.el("mic-device")
+  assert.equal(select.hidden, false)
+  assert.deepEqual(select.children.map((option) => option.value), ["", "mic-k66", "mic-g433"])
+  assert.match(select.children[2].textContent, /G433/)
+  select.value = "mic-g433"
+  select.fire("change")
+  assert.equal(app.stored["voice-mic-id"], "mic-g433")
+  await app.call()
+  assert.equal(app.micConstraints.length, 1)
+  assert.equal(app.micConstraints[0].audio.deviceId.exact, "mic-g433")
+  assert.equal(app.micConstraints[0].audio.echoCancellation, true)
+})
+
+test("the microphone picker falls back to the default when the saved device is missing", async () => {
+  const app = boot({ platform: "windows" })
+  await sleep(20)
+  assert.equal(app.el("mic-device").hidden, true)
+  assert.equal(app.el("mic-device").children[0].textContent, "Mic: default")
 })
 
 test("Local voice transcribes with local Whisper, runs local tools and speaks the reply", async () => {

@@ -45,6 +45,7 @@
   const doneBtn = document.getElementById("done")
   const beepBtn = document.getElementById("beep")
   const localVoiceBtn = document.getElementById("local-voice")
+  const micDeviceSelect = document.getElementById("mic-device")
   const clearBtn = document.getElementById("clear")
   const approvalsEl = document.getElementById("approvals")
   const viewerEl = document.getElementById("viewer")
@@ -93,6 +94,81 @@
     const saved = parseInt(localStorage.getItem("gl-volume") ?? "", 10)
     if (Number.isFinite(saved)) volPct = Math.max(0, Math.min(100, saved))
   } catch {}
+  let micDeviceId = ""
+  try {
+    micDeviceId = localStorage.getItem("voice-mic-id") || ""
+  } catch {}
+
+  async function refreshMicDevices() {
+    if (!micDeviceSelect || !navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== "function") return
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices()
+      const inputs = devices.filter((device) => device.kind === "audioinput")
+      micDeviceSelect.textContent = ""
+      const auto = document.createElement("option")
+      auto.value = ""
+      auto.textContent = "Mic: default"
+      micDeviceSelect.appendChild(auto)
+      const seen = new Set([""])
+      for (const device of inputs) {
+        if (!device.deviceId || seen.has(device.deviceId)) continue
+        seen.add(device.deviceId)
+        const option = document.createElement("option")
+        option.value = device.deviceId
+        option.textContent = device.label || "Microphone"
+        micDeviceSelect.appendChild(option)
+      }
+      if (micDeviceId && seen.has(micDeviceId)) {
+        micDeviceSelect.value = micDeviceId
+      } else {
+        if (micDeviceId) {
+          micDeviceId = ""
+          try { localStorage.removeItem("voice-mic-id") } catch {}
+        }
+        micDeviceSelect.value = ""
+      }
+      micDeviceSelect.hidden = inputs.length <= 1 && !micDeviceId
+    } catch {}
+  }
+
+  async function getMicStream() {
+    const audio = {
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    }
+    const preferred = micDeviceId || (micDeviceSelect && micDeviceSelect.value) || ""
+    if (preferred) {
+      try {
+        return await navigator.mediaDevices.getUserMedia({
+          audio: { ...audio, deviceId: { exact: preferred } },
+        })
+      } catch (error) {
+        if (!(error && (error.name === "OverconstrainedError" || error.name === "NotFoundError"))) throw error
+        dbg("selected microphone unavailable; using default")
+        micDeviceId = ""
+        if (micDeviceSelect) micDeviceSelect.value = ""
+        try { localStorage.removeItem("voice-mic-id") } catch {}
+      }
+    }
+    return await navigator.mediaDevices.getUserMedia({ audio })
+  }
+
+  function logMicTrack(stream) {
+    const track = stream && stream.getAudioTracks ? stream.getAudioTracks()[0] : null
+    if (!track) return
+    const settings = typeof track.getSettings === "function" ? track.getSettings() : {}
+    dbg("mic: " + (track.label || "unknown") + (settings.sampleRate ? " " + settings.sampleRate + "Hz" : "") + (track.muted ? " (muted)" : ""))
+    if (micDeviceSelect && track.label) {
+      micDeviceSelect.title = "Microphone: " + track.label
+      if (micDeviceSelect.children && micDeviceSelect.children[0] && !micDeviceSelect.value) {
+        micDeviceSelect.children[0].textContent = "Mic: " + track.label.slice(0, 24)
+      }
+    }
+    track.onmute = () => dbg("microphone muted by system")
+    track.onunmute = () => dbg("microphone unmuted")
+  }
 
   function gainForVolume(pct) {
     const p = Math.max(0, Math.min(100, Number(pct) || 0)) / 100
@@ -1634,14 +1710,14 @@
         throw new Error(info.reason || info.error || "Local Whisper is not available.")
       }
       if (token !== localVoiceToken) return
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      })
+      const stream = await getMicStream()
       if (token !== localVoiceToken) {
         for (const track of stream.getTracks()) track.stop()
         return
       }
       localStream = stream
+      logMicTrack(stream)
+      void refreshMicDevices()
       const ctx = new AudioContext({ sampleRate: IN_RATE })
       localCtx = ctx
       await ctx.audioWorklet.addModule("/mic-worklet.js")
@@ -2617,20 +2693,15 @@
     if (!live()) return
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      })
+      const stream = await getMicStream()
       if (!live()) {
         for (const track of stream.getTracks()) track.stop()
         return
       }
       micStream = stream
       applyMute()
+      logMicTrack(stream)
+      void refreshMicDevices()
       dbg("mic granted")
 
       let engine = "gemini"
@@ -2876,6 +2947,53 @@
 
   if (volEl) volEl.addEventListener("input", () => applyVolume(Number(volEl.value)))
   applyVolume(volPct)
+  async function switchCallMicrophone() {
+    const expected = callId
+    try {
+      const stream = await getMicStream()
+      if (!active || callId !== expected) {
+        for (const track of stream.getTracks()) track.stop()
+        return
+      }
+      if (micSource) {
+        try { micSource.disconnect() } catch {}
+      }
+      if (micStream) {
+        for (const track of micStream.getTracks()) track.stop()
+      }
+      micStream = stream
+      applyMute()
+      logMicTrack(stream)
+      void refreshMicDevices()
+      micSource = micCtx.createMediaStreamSource(stream)
+      if (analyser) micSource.connect(analyser)
+      if (processor) micSource.connect(processor)
+      dbg("switched microphone during call")
+    } catch (error) {
+      if (active && callId === expected) showError("Could not switch microphone: " + (error.message || error))
+    }
+  }
+
+  if (micDeviceSelect) {
+    micDeviceSelect.addEventListener("change", () => {
+      micDeviceId = micDeviceSelect.value || ""
+      try {
+        if (micDeviceId) localStorage.setItem("voice-mic-id", micDeviceId)
+        else localStorage.removeItem("voice-mic-id")
+      } catch {}
+      dbg("microphone selection changed")
+      if (localVoiceActive || localVoiceBusy) {
+        cancelLocalVoice()
+        showError("Microphone changed — click Local voice again to use it.")
+      } else if (active && micStream && micCtx && processor) {
+        void switchCallMicrophone()
+      }
+    })
+  }
+  if (navigator.mediaDevices && typeof navigator.mediaDevices.addEventListener === "function") {
+    navigator.mediaDevices.addEventListener("devicechange", () => void refreshMicDevices())
+  }
+  void refreshMicDevices()
 
   beepBtn.addEventListener("click", async () => {
     let ctx = playCtx
