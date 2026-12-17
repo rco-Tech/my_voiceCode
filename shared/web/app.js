@@ -244,12 +244,21 @@
 
   const URL_RE = /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<>()]+)|`((?:[A-Za-z]:[\\/]|~?\/|[A-Za-z0-9._@%+~-]+[\\/])[^`\r\n]*)`|(~\/[A-Za-z0-9._@%+~-]+(?:\/[A-Za-z0-9._@%+~-]+)*)|((?<![\w:/=])\/(?:[A-Za-z0-9._@%+~-]+\/)*[A-Za-z0-9._@%+~-]+)|((?<![\w:/=~.-])(?:[A-Za-z0-9._@%+~-]+\/)+[A-Za-z0-9._@%+~-]+\.[A-Za-z][A-Za-z0-9]{0,9})|((?<![A-Za-z0-9])[A-Za-z]:[\\/](?:[A-Za-z0-9._@%+~-]+[\\/])*[A-Za-z0-9._@%+~-]+)|((?<![\w:/=~.-])(?:[A-Za-z0-9._@%+~-]+[\\/])+[A-Za-z0-9._@%+~-]+\.[A-Za-z][A-Za-z0-9]{0,9})/g
 
+  function isOpenCodeChatUrl(url) {
+    return /^opencode:\/\//i.test(String(url || ""))
+  }
+
   function makeLink(className, url, label) {
     const link = document.createElement("a")
     link.className = className
     link.href = url
-    link.target = "_blank"
-    link.rel = "noopener noreferrer"
+    if (isOpenCodeChatUrl(url)) {
+      // opencode:// is handled by the desktop app's protocol registration.
+      link.rel = "noopener"
+    } else {
+      link.target = "_blank"
+      link.rel = "noopener noreferrer"
+    }
     link.textContent = label
     const filePath = viewerPath(url)
     if (filePath) {
@@ -605,7 +614,7 @@
       const block = document.createElement("span")
       block.className = "link-block"
       block.appendChild(makeLink("link-pill", url, text))
-      block.appendChild(makeLink("link-url", url, url))
+      block.appendChild(makeLink("link-url", url, isOpenCodeChatUrl(url) ? "Open OpenCode chat" : url))
       what.appendChild(block)
     } else {
       renderRichText(what, text)
@@ -652,17 +661,23 @@
       if (name === "ask_opencode") {
         const request = String(args.request || "").trim()
         if (!request) return { id, name, response: { error: "Empty request" } }
-        addToolLine("OpenCode ← " + request)
         if (live()) setStatus("Working…", "speaking")
         dbg("ask_opencode: " + request.slice(0, 140))
-        if (!target) await refreshTarget()
-        if (!target) throw new Error("No OpenCode session is available. Nothing was sent.")
         let job
         try {
-          job = await bridge("/ask", { request, sessionID: target.sessionID, agent: target.agent })
-        } finally {
-          if (live()) setIdleStatus()
+          if (!target) await refreshTarget()
+          if (!target) throw new Error("No OpenCode session is available. Nothing was sent.")
+          try {
+            job = await bridge("/ask", { request, sessionID: target.sessionID, agent: target.agent })
+          } finally {
+            if (live()) setIdleStatus()
+          }
+        } catch (error) {
+          addToolLine("OpenCode ← " + request)
+          throw error
         }
+        const chatURL = typeof job.chatURL === "string" && isOpenCodeChatUrl(job.chatURL) ? job.chatURL : ""
+        addToolLine("OpenCode ← " + request, chatURL || null)
         return { id, name, response: await followInCall(job, request, report) }
       }
 

@@ -167,7 +167,10 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extensi
       : { data: { transport: { type: "websocket", url: "wss://x.invalid/", token: "t" } } },
     "/permission": () => ({}),
     "/open-file": () => ({ message: "Opened a" }),
-    "/ask": (body) => { env.task = env.ask(body); return { job: "j1", version: 1, state: "running", permissions: [] } },
+    "/ask": (body) => {
+      env.task = env.ask(body)
+      return { job: "j1", version: 1, state: "running", permissions: [], sessionID: "ses_voice", chatURL: "opencode://session/ses_voice" }
+    },
     "/ask?job=j1&seen=1": async () => {
       const news = await Promise.race([env.task, env.approval ?? new Promise(() => {})])
       if (news.permissions) return { job: "j1", version: 2, state: "running", ...news }
@@ -410,6 +413,22 @@ test("ask_opencode sends the target shown in the header", async () => {
   app.tool("ask_opencode", { request: "hi" })
   await sleep(20)
   assert.deepEqual(app.requests.find((r) => r.path === "/ask").body, { request: "hi", sessionID: "ses_1", agent: "voice-readonly" })
+  assert.equal(app.socket().sent.at(-1).toolResponse.functionResponses[0].response.result, "done")
+})
+
+test("ask_opencode links the request line to the OpenCode chat", async () => {
+  const app = boot()
+  await app.call()
+  app.tool("ask_opencode", { request: "open the project summary" })
+  await sleep(20)
+  const links = app.el("transcript").querySelectorAll(".link-pill")
+  assert.equal(links.length, 1)
+  assert.equal(links[0].href, "opencode://session/ses_voice")
+  assert.equal(links[0].textContent, "OpenCode ← open the project summary")
+  assert.equal(links[0].target, undefined)
+  const subtitles = app.el("transcript").querySelectorAll(".link-url")
+  assert.equal(subtitles[0].textContent, "Open OpenCode chat")
+  assert.equal(subtitles[0].href, "opencode://session/ses_voice")
   assert.equal(app.socket().sent.at(-1).toolResponse.functionResponses[0].response.result, "done")
 })
 

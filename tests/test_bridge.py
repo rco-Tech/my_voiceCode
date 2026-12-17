@@ -336,6 +336,8 @@ class BridgeTest(unittest.TestCase):
     def test_prompt_runs_in_a_voice_session_forked_from_the_target(self):
         status, data = self.ask()
         self.assertEqual((status, data["state"], data["text"]), (200, "done", "done"))
+        self.assertEqual(data["sessionID"], self.voice_worker)
+        self.assertEqual(data["chatURL"], f"opencode://session/{self.voice_worker}")
         self.assertEqual(self.prompts()[0][3], f"/api/session/{self.voice_worker}/prompt")
         forks = [c for c in self.commands if len(c) > 3 and c[3].endswith("/fork")]
         self.assertEqual(forks[-1][3], "/api/session/ses_1/fork")

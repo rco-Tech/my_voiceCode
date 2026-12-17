@@ -945,6 +945,8 @@ class AskJob:
             "state": self.state,
             "text": self.text,
             "error": self.error,
+            "sessionID": self.session_id,
+            "chatURL": f"opencode://session/{self.session_id}",
             "permissions": [
                 {
                     "id": item["id"],
