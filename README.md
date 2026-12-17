@@ -189,7 +189,7 @@ Then:
 
 | Tool | What it does | Example |
 | --- | --- | --- |
-| `ask_opencode` | Sends a prompt to the active/latest OpenCode session, waits for the reply, returns it to the voice model | “Ask OpenCode what project I’m working on.” |
+| `ask_opencode` | Sends a prompt to the active/latest OpenCode session, waits for the reply, returns it to the voice model; each request line links to its OpenCode chat | “Ask OpenCode what project I’m working on.” |
 | `open_maps` | Sends a Google Maps driving route to a destination | “Open Google Maps and drive me to Birmingham New Street station.” |
 | `open_url` | Opens an http(s) link in the browser | “Open the BBC website.” |
 | `open_file` | Opens a local file in the default Android app for its file type, or a folder in a file manager | “Open README.md in the default app.” |
@@ -197,7 +197,7 @@ Then:
 
 - Maps uses a route URL with `origin=Current+Location` and `dir_action=navigate`; if Maps shows a **route preview**, tap **Start**.
 - App launching resolves the launcher activity from the APK with `aapt2` and caches it in `launcher-cache.json` (ignored by git).
-- Tool calls appear as **TOOL** lines in the transcript with links.
+- Tool calls appear as **TOOL** lines in the transcript with links. Each **OpenCode ←** request links to `opencode://session/<id>` (the private Voice assistant chat handling that command), with **Open OpenCode chat** underneath to open it in the OpenCode desktop app.
 
 On **Windows**: `open_url` and `open_maps` open in your default browser. `open_app` matches names from the Start-menu app list (desktop and Store apps; uninstallers are skipped and several matches are read back so Gemini can ask which one). `open_file` opens text/code in an editor (Notepad by default, configurable with `VOICE_EDITOR`), common documents/images/audio/video in their default app, and everything else only in Explorer; it never runs `.bat`, `.exe`, `.ps1` or other files. The viewer and tool paths are limited to your home folder and the folder of the current OpenCode session; network and device paths (`\\server\…`, `\\?\…`) and names containing `:` are refused before Windows touches them. The app's own files live in `%LOCALAPPDATA%\Programs\my_voiceCode`, private state in `%LOCALAPPDATA%\my_voiceCode`.
 
