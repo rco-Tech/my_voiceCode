@@ -1047,16 +1047,21 @@ class RunCmdTest(unittest.TestCase):
     def test_a_timeout_stops_the_whole_process_tree(self):
         with tempfile.TemporaryDirectory() as folder:
             marker = Path(folder) / "survived"
+            # Windows startup/process creation can take longer on loaded CI
+            # runners; give the parent enough time to spawn the child before the
+            # timeout so the test always exercises the process-tree kill.
+            timeout = 1.2 if sys.platform == "win32" else 0.5
+            child_delay = 2.5 if sys.platform == "win32" else 1.5
             script = (
                 "import subprocess, sys, time\n"
                 "subprocess.Popen([sys.executable, '-c', "
-                "'import time, pathlib, sys; time.sleep(1.5); "
+                f"'import time, pathlib, sys; time.sleep({child_delay}); "
                 "pathlib.Path(sys.argv[1]).write_text(\"x\")', sys.argv[1]])\n"
                 "time.sleep(30)\n"
             )
             with self.assertRaises(subprocess.TimeoutExpired):
-                REAL_RUN_CMD([sys.executable, "-c", script, str(marker)], 0.5)
-            time.sleep(2.2)
+                REAL_RUN_CMD([sys.executable, "-c", script, str(marker)], timeout)
+            time.sleep(child_delay + 0.8)
             self.assertFalse(marker.exists())
 
     @unittest.skipUnless(sys.platform == "win32", "Windows command-line limit")
