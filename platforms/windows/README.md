@@ -27,6 +27,7 @@ user `PATH`.
 | `voice-web --start` | Start the bridge only (used at sign-in) |
 | `voice-web --stop`, `voice-web-stop` | Stop the bridge (checks the saved PID still belongs to it) |
 | `tts-on`, `tts-off` | Turn spoken OpenCode replies on or off |
+| `whisper-setup` | Download the pinned whisper.cpp server and base model into `%LOCALAPPDATA%\my_voiceCode\whisper` for **Local voice** |
 | `uninstall.cmd` | Stop the bridge and remove the app, state, shortcuts and our TTS plugin |
 
 ## Files
@@ -39,8 +40,9 @@ user `PATH`.
 - `install.cmd`, `install.ps1`, `uninstall.cmd`, `uninstall.ps1` — per-user
   installer and uninstaller (the `.cmd` wrappers start PowerShell with
   `-ExecutionPolicy Bypass`, so downloaded `.ps1` files are never run directly).
-- `scripts/` — `voice-web`, `voice-web-stop`, `tts-on`, `tts-off` and the shared
-  PowerShell helpers.
+- `scripts/` — `voice-web`, `voice-web-stop`, `tts-on`, `tts-off`, `whisper-setup` and the shared
+  PowerShell helpers. `whisper-setup.ps1` downloads whisper.cpp's `whisper-server.exe`/DLLs and
+  the SHA-256-checked `ggml-base-q5_1.bin` model for the offline **Local voice** mode.
 - `opencode/plugins/tts.ts` — optional TTS plugin using Windows System.Speech;
   the reply text is passed on standard input, never on the command line.
 - The installer also builds the Edge/Chrome side-panel extension into

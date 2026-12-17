@@ -146,6 +146,7 @@ class MacInstallTest(unittest.TestCase):
             self.resources / "bin" / "tts-off",
             self.appdir / "server.py",
             self.appdir / "runner.py",
+            self.appdir / "whisper.py",
             self.appdir / "bridge_platform.py",
             self.appdir / "index.html",
             self.appdir / "app.js",

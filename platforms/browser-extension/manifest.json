@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "my voiceCode",
   "short_name": "my voiceCode",
-  "version": "50",
+  "version": "51",
   "description": "Realtime voice assistant for OpenCode in the browser side panel.",
   "minimum_chrome_version": "116",
   "permissions": ["sidePanel", "storage", "cookies", "tabs"],

@@ -157,6 +157,7 @@ try {
   foreach ($rel in @(
     "shared\bridge\server.py",
     "shared\bridge\runner.py",
+    "shared\bridge\whisper.py",
     "shared\web\index.html",
     "shared\web\app.js",
     "shared\web\mic-worklet.js",
@@ -215,6 +216,7 @@ try {
   Copy-Item -LiteralPath (Join-Path $webDir "icons\icon.ico") -Destination (Join-Path $installDir "icons") -Force
   Copy-Item -LiteralPath (Join-Path $shared "bridge\server.py") -Destination $installDir -Force
   Copy-Item -LiteralPath (Join-Path $shared "bridge\runner.py") -Destination $installDir -Force
+  Copy-Item -LiteralPath (Join-Path $shared "bridge\whisper.py") -Destination $installDir -Force
   Copy-Item -LiteralPath (Join-Path $windowsDir "bridge_platform.py") -Destination $installDir -Force
   Copy-Item -Path (Join-Path $windowsDir "scripts\*") -Destination $installDir -Force
   Copy-Item -LiteralPath (Join-Path $windowsDir "uninstall.ps1") -Destination $installDir -Force

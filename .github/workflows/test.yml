@@ -25,7 +25,7 @@ jobs:
         with:
           node-version: 22
       - name: Check Python syntax
-        run: python -m py_compile shared/bridge/server.py shared/bridge/runner.py platforms/android/bridge_platform.py platforms/windows/bridge_platform.py platforms/macos/bridge_platform.py platforms/browser-extension/build.py
+        run: python -m py_compile shared/bridge/server.py shared/bridge/runner.py shared/bridge/whisper.py platforms/android/bridge_platform.py platforms/windows/bridge_platform.py platforms/macos/bridge_platform.py platforms/browser-extension/build.py
       - name: Check JavaScript syntax
         run: |
           node --check shared/web/app.js
