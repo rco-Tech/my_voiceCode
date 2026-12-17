@@ -68,6 +68,7 @@ CALL_TIMEOUT = 150
 CALL_CHECK_INTERVAL = 15
 TOKEN_FILE = STATE_DIR / "bridge-token"
 CHOSEN_FILE = STATE_DIR / "chosen-session"
+VOICE_SESSION_FILE = STATE_DIR / "voice-session.json"
 # Cookies are shared by every port on a host, so each bridge needs its own name.
 COOKIE_NAME = f"voice_bridge_{PORT}"
 COOKIE_MAX_AGE = 400 * 24 * 60 * 60
@@ -569,7 +570,9 @@ def pick_session(active, listed):
     Rows in the session list are complete, so a session is only fetched
     separately when it is missing from the list.
     """
-    active_ids = list(info_of(active))
+    hidden = voice_worker_ids()
+    active_ids = [session_id for session_id in info_of(active) if session_id not in hidden]
+    listed = [row for row in listed if row.get("id") not in hidden]
     known = {row.get("id"): row for row in listed}
     missing = [session_id for session_id in active_ids if session_id not in known]
     if missing:
@@ -648,6 +651,115 @@ def set_chosen_session(session_id):
         CHOSEN_FILE.write_text(session_id + "\n", encoding="ascii")
 
 
+voice_session_lock = threading.RLock()
+
+
+def voice_session_state():
+    with voice_session_lock:
+        try:
+            data = json.loads(VOICE_SESSION_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+    return data if isinstance(data, dict) else {}
+
+
+def voice_worker_ids():
+    worker = voice_session_state().get("worker")
+    return {worker} if isinstance(worker, str) and ID_RE.match(worker) else set()
+
+
+def save_voice_session(target_id, worker_id):
+    with voice_session_lock:
+        VOICE_SESSION_FILE.parent.mkdir(parents=True, exist_ok=True)
+        VOICE_SESSION_FILE.write_text(
+            json.dumps({"target": target_id, "worker": worker_id}) + "\n",
+            encoding="utf-8",
+        )
+
+
+def api_simple(method, path, payload=None, timeout=20):
+    args = [opencode(), "api", method, path]
+    if payload is not None:
+        args += ["--data", json.dumps(payload)]
+    try:
+        proc = run_cmd(args, timeout)
+    except Exception:
+        return False
+    return proc.returncode == 0
+
+
+def ensure_voice_session(target_id, info, agent=None):
+    """Return a private session for voice tasks, copied from the target.
+
+    Forking keeps the target's conversation context without putting voice
+    requests into the target session, so they don't queue behind whatever the
+    user is doing there. A fresh root session is the fallback for empty or
+    otherwise un-forkable targets.
+    """
+    with voice_session_lock:
+        state = voice_session_state()
+        if state.get("target") == target_id and isinstance(state.get("worker"), str):
+            worker = state["worker"]
+            if ID_RE.match(worker):
+                existing = info_of(api_get(f"/api/session/{worker}"))
+                if existing.get("id") == worker:
+                    return worker, None
+
+        directory = (info.get("location") or {}).get("directory") or ""
+        fork_payload = {}
+        active = api_get(ACTIVE_PATH)
+        if target_id in info_of(active):
+            context = (api_get(f"/api/session/{target_id}/context") or {}).get("data") or []
+            last_user = next(
+                (
+                    item.get("id")
+                    for item in reversed(context)
+                    if isinstance(item, dict) and item.get("type") == "user"
+                ),
+                None,
+            )
+            if isinstance(last_user, str) and ID_RE.match(last_user):
+                fork_payload["before"] = last_user
+
+        fork_error = None
+        worker = None
+        payload, error = api_post(f"/api/session/{target_id}/fork", fork_payload, 30)
+        if error:
+            fork_error = error
+        else:
+            worker = info_of(payload).get("id")
+        if not (isinstance(worker, str) and ID_RE.match(worker)):
+            body = {"title": "Voice assistant"}
+            if directory:
+                body["location"] = {"directory": directory}
+            if agent:
+                body["agent"] = agent
+            model = info.get("model")
+            if isinstance(model, dict):
+                provider = model.get("providerID")
+                model_id = model.get("modelID") or model.get("id")
+                if provider and model_id:
+                    body["model"] = {"providerID": provider, "modelID": model_id}
+            created, create_error = api_post("/api/session", body, 30)
+            if create_error:
+                return None, create_error or fork_error or "Could not start a voice session."
+            worker = info_of(created).get("id")
+            if not (isinstance(worker, str) and ID_RE.match(worker)):
+                return None, fork_error or "Could not start a voice session."
+
+        api_simple("patch", f"/api/session/{worker}", {"title": "Voice assistant"}, 20)
+        old = state.get("worker")
+        save_voice_session(target_id, worker)
+        if (
+            isinstance(old, str)
+            and ID_RE.match(old)
+            and old != worker
+            and old != target_id
+        ):
+            api_simple("delete", f"/api/session/{old}", None, 15)
+        return worker, None
+
+
 SESSIONS_PATH = "/api/session?limit=30&parentID=null"
 
 
@@ -655,11 +767,12 @@ def list_sessions():
     """Root sessions for the header picker: running and newest first."""
     active, listed = api_get_all(ACTIVE_PATH, SESSIONS_PATH)
     active_ids = set(info_of(active))
+    hidden = voice_worker_ids()
     chosen = chosen_session()
     sessions = []
     for row in rows_of(listed):
         session_id = row.get("id")
-        if not session_id or row.get("parentID"):
+        if not session_id or row.get("parentID") or session_id in hidden:
             continue
         sessions.append({
             "sessionID": session_id,
@@ -1024,9 +1137,12 @@ jobs = {}
 jobs_lock = threading.Lock()
 
 
-def start_ask(request, info):
-    """Start following a prompt to OpenCode without blocking on its submission."""
-    session_id = info["id"]
+def start_ask(request, info, agent=None):
+    """Start following a prompt in the voice session without blocking submission."""
+    worker, error = ensure_voice_session(info["id"], info, agent)
+    if error:
+        return None, error
+    session_id = worker
     directory = (info.get("location") or {}).get("directory") or ""
     prompt_id = "msg_" + secrets.token_hex(12)
     job = AskJob(session_id, directory, prompt_id, request)
@@ -1642,7 +1758,7 @@ class Handler(BaseHTTPRequestHandler):
             if changed:
                 self._send(409, json.dumps({"error": changed}))
                 return
-            job, error = start_ask(request, info)
+            job, error = start_ask(request, info, body.get("agent"))
             if error:
                 sys.stderr.write("ask error: %s\n" % error[:300])
                 self._send(502, json.dumps({"error": error}))
