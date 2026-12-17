@@ -64,6 +64,10 @@ Click the toolbar button to open the side panel.
   - “List my open tabs” / “Switch to the OpenCode docs tab”
   - “Open example.com” / “Search for the weather”
   - “Reload this tab”, “Go back”, “Close this tab”
+- **Media playback** — on Windows, **“Pause the music”**, **“Next track”**,
+  **“Previous track”**, **“Play music on Spotify”**, or **“What’s playing?”**
+  control Spotify or browser media through Windows System Media Transport
+  Controls.
 - **Voice links** — `open_url` and `open_maps` open a new tab in the same
   browser window instead of launching the OS default browser, so the side panel
   stays visible beside them. File links open in the built-in viewer inside the

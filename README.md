@@ -32,6 +32,7 @@ Realtime **voice** for [OpenCode](https://opencode.ai) on Android/Termux and Win
   - `open_url` — opens an http(s) link.
   - `open_file` — opens a local file or folder. On Windows, text and code open in an editor (Notepad by default; set `VOICE_EDITOR` to change it), documents/images/audio/video open in their default app, and other file types (including `.bat`, `.exe`, `.ps1`) are only shown in Explorer.
   - `open_app` — launches an installed app by name (or Android package name). On Windows it uses the Start-menu app list and asks which app you mean when several match.
+  - `media` (Windows) — controls playback in Spotify, a browser, or any app with Windows media controls: play, pause, toggle, next/previous track, and “what’s playing” status. Pass an app name (for example Spotify or Edge) to choose between open players.
 - **Notification controls (Android)** — Mute / End from the notification shade while a call runs.
 - **Optional TTS plugin** — OpenCode chat replies can be spoken in the terminal, automatically muted during voice calls (Termux on Android; Windows System.Speech on Windows).
 - **Conversation continuity** — the visible transcript is stored on the device, restored after a reload/restart, and injected into new voice sessions after focus loss or a reconnect. A two-tap **Clear** button resets it.
@@ -194,12 +195,13 @@ Then:
 | `open_url` | Opens an http(s) link in the browser | “Open the BBC website.” |
 | `open_file` | Opens a local file in the default Android app for its file type, or a folder in a file manager | “Open README.md in the default app.” |
 | `open_app` | Launches an installed app by name or package | “Open Amazon.” / “Open com.spotify.music.” |
+| `media` | Windows only: controls playback in apps with media sessions (play, pause, toggle, next, previous, status) | “Pause the music.” / “Next track.” / “What’s playing on Spotify?” |
 
 - Maps uses a route URL with `origin=Current+Location` and `dir_action=navigate`; if Maps shows a **route preview**, tap **Start**.
 - App launching resolves the launcher activity from the APK with `aapt2` and caches it in `launcher-cache.json` (ignored by git).
 - Tool calls appear as **TOOL** lines in the transcript with links. Each **OpenCode ←** request links to `opencode://session/<id>` (the private Voice assistant chat handling that command), with **Open OpenCode chat** underneath to open it in the OpenCode desktop app.
 
-On **Windows**: `open_url` and `open_maps` open in your default browser. `open_app` matches names from the Start-menu app list (desktop and Store apps; uninstallers are skipped and several matches are read back so Gemini can ask which one). `open_file` opens text/code in an editor (Notepad by default, configurable with `VOICE_EDITOR`), common documents/images/audio/video in their default app, and everything else only in Explorer; it never runs `.bat`, `.exe`, `.ps1` or other files. The viewer and tool paths are limited to your home folder and the folder of the current OpenCode session; network and device paths (`\\server\…`, `\\?\…`) and names containing `:` are refused before Windows touches them. The app's own files live in `%LOCALAPPDATA%\Programs\my_voiceCode`, private state in `%LOCALAPPDATA%\my_voiceCode`.
+On **Windows**: `open_url` and `open_maps` open in your default browser. `open_app` matches names from the Start-menu app list (desktop and Store apps; uninstallers are skipped and several matches are read back so Gemini can ask which one). `media` uses Windows System Media Transport Controls, so it works with any app that publishes a media session (Spotify, browsers, media players) without additional credentials. `open_file` opens text/code in an editor (Notepad by default, configurable with `VOICE_EDITOR`), common documents/images/audio/video in their default app, and everything else only in Explorer; it never runs `.bat`, `.exe`, `.ps1` or other files. The viewer and tool paths are limited to your home folder and the folder of the current OpenCode session; network and device paths (`\\server\…`, `\\?\…`) and names containing `:` are refused before Windows touches them. The app's own files live in `%LOCALAPPDATA%\Programs\my_voiceCode`, private state in `%LOCALAPPDATA%\my_voiceCode`.
 
 ### Android limitations
 

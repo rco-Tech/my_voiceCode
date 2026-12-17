@@ -839,6 +839,41 @@
         }
       }
 
+      if (name === "media") {
+        const aliases = {
+          resume: "play",
+          play_pause: "toggle",
+          "play-pause": "toggle",
+          playpause: "toggle",
+          pause_play: "toggle",
+          skip: "next",
+          skip_next: "next",
+          skipnext: "next",
+          next_track: "next",
+          skip_forward: "next",
+          prev: "previous",
+          previous_track: "previous",
+          skip_previous: "previous",
+          last_track: "previous",
+          now_playing: "status",
+        }
+        const rawAction = String(args.action || "").trim().toLowerCase()
+        const action = aliases[rawAction] || rawAction
+        if (!["status", "play", "pause", "toggle", "next", "previous"].includes(action)) {
+          return { id, name, response: { error: "Unknown media action: " + (rawAction || "(none)") } }
+        }
+        const app = typeof args.app === "string" ? args.app.trim() : ""
+        addToolLine("Media: " + action + (app ? " (" + app + ")" : ""))
+        dbg("media: " + action + (app ? " " + app : ""))
+        try {
+          const data = await bridge("/media", app ? { action, app } : { action })
+          return { id, name, response: { result: data.message || ("Media " + action + " done.") } }
+        } catch (error) {
+          dbg("media error " + (error.message || error))
+          return { id, name, response: { error: error.message || String(error) } }
+        }
+      }
+
       if (name === "open_app") {
         const app = String(args.app || "").trim()
         if (!app) return { id, name, response: { error: "No app specified" } }
@@ -1012,6 +1047,60 @@
         || lower.match(/^search\s+for\s+(.+)$/)
       if (searchMatch && searchMatch[1].trim() && !/\b(?:maps?|directions?|navigate|navigation|route)\b/.test(lower) && !projectRelated) {
         return { name: "browser", args: { action: "search", query: stripSpokenEnd(searchMatch[1]) } }
+      }
+    }
+
+    if (isWindows) {
+      const mediaApp = /\bspotify\b/i.test(lower)
+        ? "Spotify"
+        : /\b(?:microsoft\s+)?edge\b/i.test(lower)
+          ? "Edge"
+          : /\bchrome\b/i.test(lower)
+            ? "Chrome"
+            : ""
+      const withApp = mediaApp ? { app: mediaApp } : {}
+      if (
+        /\bwhat(?:'s| is| are)?\s+(?:playing|this song|this track|the song|the music)\b/i.test(lower)
+        || /\bwhat\s+(?:song|track|music)\s+is\s+(?:playing|this)\b/i.test(lower)
+        || /\bnow playing\b/i.test(lower)
+        || /\bwho(?:'s| is)\s+(?:singing|playing)\b/i.test(lower)
+      ) {
+        return { name: "media", args: { action: "status", ...withApp } }
+      }
+      if (
+        /\b(?:pause|stop)\s+(?:the\s+|my\s+)?(?:music|song|track|playback|spotify|player|it)\b/i.test(lower)
+        || /^(?:please\s+)?pause(?:\s+please)?[.!?]*$/i.test(lower)
+      ) {
+        return { name: "media", args: { action: "pause", ...withApp } }
+      }
+      if (
+        /\b(?:toggle|switch)\s+(?:the\s+)?(?:music|song|track|playback)\b/i.test(lower)
+        || /\bplay\s*\/\s*pause\b/i.test(lower)
+      ) {
+        return { name: "media", args: { action: "toggle", ...withApp } }
+      }
+      if (
+        /\b(?:play|resume|continue|start)\s+(?:the\s+|my\s+|some\s+)?(?:music|song|track|playback)\b/i.test(lower)
+        || /\b(?:resume|continue)\s+(?:playing\s+)?(?:spotify|it)\b/i.test(lower)
+        || /^(?:please\s+)?(?:play|resume|continue)\s+(?:spotify|music|it)(?:\s+please)?[.!?]*$/i.test(lower)
+        || /^(?:please\s+)?(?:unpause|play)(?:\s+please)?[.!?]*$/i.test(lower)
+      ) {
+        return { name: "media", args: { action: "play", ...withApp } }
+      }
+      if (
+        /\b(?:next|skip)\s+(?:(?:to\s+)?(?:the\s+|this\s+|a\s+)?)?(?:next\s+)?(?:song|track)\b/i.test(lower)
+        || /\bplay\s+the\s+next\s+(?:song|track)\b/i.test(lower)
+        || /^(?:please\s+)?(?:next|skip)(?:\s+(?:track|song))?(?:\s+please)?[.!?]*$/i.test(lower)
+      ) {
+        return { name: "media", args: { action: "next", ...withApp } }
+      }
+      if (
+        /\b(?:previous|last)\s+(?:song|track)\b/i.test(lower)
+        || /\b(?:go\s+back|back)\s+(?:a|one|to\s+the\s+previous)\s+(?:song|track)\b/i.test(lower)
+        || /\b(?:previous|prev)\s+(?:track|song)\b/i.test(lower)
+        || /^(?:please\s+)?(?:previous|prev)(?:\s+(?:track|song))?(?:\s+please)?[.!?]*$/i.test(lower)
+      ) {
+        return { name: "media", args: { action: "previous", ...withApp } }
       }
     }
 

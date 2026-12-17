@@ -178,6 +178,10 @@ function boot({ hash = "", micDelay = 0, answerMs, platform = "android", extensi
     },
     "/ask?job=j1&seen=2": async () => ({ job: "j1", version: 9, state: "done", permissions: [], ...(await env.task) }),
     "/open-url": () => ({}),
+    "/media": (body) => {
+      env.mediaCalls = [...(env.mediaCalls ?? []), body]
+      return { ok: true, message: "Media " + body.action + " done." }
+    },
   }
   const window = Object.assign(new Emitter(), {
     history: {
@@ -430,6 +434,24 @@ test("ask_opencode links the request line to the OpenCode chat", async () => {
   assert.equal(subtitles[0].textContent, "Open OpenCode chat")
   assert.equal(subtitles[0].href, "opencode://session/ses_voice")
   assert.equal(app.socket().sent.at(-1).toolResponse.functionResponses[0].response.result, "done")
+})
+
+test("the media tool sends normalized playback actions through the bridge", async () => {
+  const app = boot({ platform: "windows" })
+  await app.call()
+  app.tool("media", { action: "skip_next", app: "Spotify" })
+  await sleep(20)
+  assert.equal(JSON.stringify(app.mediaCalls.at(-1)), JSON.stringify({ action: "next", app: "Spotify" }))
+  assert.equal(app.socket().sent.at(-1).toolResponse.functionResponses[0].response.result, "Media next done.")
+  assert.match(app.el("transcript").textContent, /Media: next \(Spotify\)/)
+  app.tool("media", { action: "play_pause" })
+  await sleep(20)
+  assert.equal(JSON.stringify(app.mediaCalls.at(-1)), JSON.stringify({ action: "toggle" }))
+  const before = app.mediaCalls.length
+  app.tool("media", { action: "dance" })
+  await sleep(20)
+  assert.equal(app.mediaCalls.length, before)
+  assert.match(app.socket().sent.at(-1).toolResponse.functionResponses[0].response.error, /Unknown media action/)
 })
 
 test("without a known target nothing is sent", async () => {
@@ -1020,6 +1042,37 @@ test("GPT-Live delegations run maps, browser, URLs and OpenCode requests", async
     request: "What does my project do", sessionID: "ses_1", agent: "voice-readonly",
   })
   assert.equal(channel.sent.filter((m) => m.delegation_id === "d5").at(-1).content, "done")
+  app.el("end").click()
+})
+
+test("GPT-Live routes media commands to the Windows media tool", async () => {
+  const app = bootGpt("windows", {})
+  await app.call()
+  const channel = app.channel()
+  const cases = [
+    ["Pause the music", "pause", undefined],
+    ["Play music on Spotify", "play", "Spotify"],
+    ["Next track", "next", undefined],
+    ["Skip to the next song", "next", undefined],
+    ["Previous track", "previous", undefined],
+    ["What's playing on Spotify?", "status", "Spotify"],
+    ["Toggle the music", "toggle", undefined],
+  ]
+  let start = 0
+  for (let i = 0; i < cases.length; i++) {
+    const [phrase, , appName] = cases[i]
+    channel.receive({ type: "session.input_transcript.delta", delta: phrase, start_ms: start, end_ms: start + 500 })
+    channel.receive({
+      type: "session.delegation.created",
+      offset_ms: start + 500,
+      delegation: { id: "m" + i, type: "delegation", target: "client" },
+    })
+    await sleep(25)
+    const expected = { action: cases[i][1], ...(appName ? { app: appName } : {}) }
+    assert.equal(JSON.stringify(app.mediaCalls.at(-1)), JSON.stringify(expected), phrase)
+    start += 3000
+  }
+  assert.equal(channel.sent.filter((m) => m.type === "session.commentary.append").length >= cases.length, true)
   app.el("end").click()
 })
 

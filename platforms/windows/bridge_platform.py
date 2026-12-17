@@ -5,6 +5,7 @@ Android version is platforms/android/bridge_platform.py and offers the same
 names.
 """
 
+import base64
 import json
 import os
 import re
@@ -43,6 +44,20 @@ OPEN_FILE_GUIDANCE = (
     "and documents, images, audio and video files open in their default app; "
     "other file types are only shown in Explorer."
 )
+MEDIA_GUIDANCE = (
+    "Use media to control playback in a media app on the PC (such as Spotify or "
+    "a browser playing media). Actions: status reports what is playing and "
+    "whether it is playing or paused; play, pause, toggle, next and previous "
+    "control the player. Pass app (for example Spotify or Edge) when the user "
+    "names a player."
+)
+MEDIA_TOOL_DESCRIPTION = (
+    "Control media playback in an app on the PC. Actions: status reports what "
+    "is playing and whether it is playing or paused; play, pause, toggle, next "
+    "and previous control the player. Pass app (for example Spotify or Edge) "
+    "when the user names a player."
+)
+MEDIA_APP_PARAM = "Optional player/app name, such as Spotify or Edge."
 
 TOOL_DESCRIPTIONS = {
     "open_maps": (
@@ -61,6 +76,7 @@ TOOL_DESCRIPTIONS = {
         "Calculator, Spotify, and similar apps. If several apps match, ask the "
         "user which one they mean."
     ),
+    "media": MEDIA_TOOL_DESCRIPTION,
 }
 
 OPEN_FILE_PARAM = "Absolute or relative path to the local file or folder."
@@ -310,6 +326,152 @@ def open_app(app):
         return False, output[:400]
     # explorer.exe often exits with 1 even when the app opened.
     return True, f"Opened {chosen['name']}."
+
+
+MEDIA_ACTIONS = ("status", "play", "pause", "toggle", "next", "previous")
+
+# Windows System Media Transport Controls work for any app that publishes a
+# media session (Spotify, browsers, system players) without app credentials.
+MEDIA_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime] | Out-Null
+$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+function Await($task, $type) {
+  $t = $asTaskGeneric.MakeGenericMethod($type).Invoke($null, @($task))
+  $t.Wait(-1) | Out-Null
+  $t.Result
+}
+function Normalize([string]$value) {
+  return ($value -replace '[^A-Za-z0-9]', '').ToLowerInvariant()
+}
+function AppLabel([string]$value) {
+  $l = $value.ToLowerInvariant()
+  if ($l -match 'spotify') { return 'Spotify' }
+  if ($l -match 'msedge') { return 'Microsoft Edge' }
+  if ($l -match 'chrome') { return 'Google Chrome' }
+  if ($l -match 'firefox') { return 'Firefox' }
+  if ($l -match 'zunemusic|mediaplayer') { return 'Media Player' }
+  if ($l -match 'vlc') { return 'VLC' }
+  $parts = $value -split '!'
+  if ($parts.Length -gt 1) { return ($parts[-1] -replace 'App$', '') }
+  return $value
+}
+$action = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__ACTION_B64__')).Trim().ToLowerInvariant()
+$app = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__APP_B64__')).Trim()
+$result = @{ ok = $false; error = 'Media control failed.' }
+try {
+  $mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+  $sessions = @($mgr.GetSessions())
+  if ($sessions.Count -eq 0) { throw 'No active media session found.' }
+  $session = $null
+  if ($app) {
+    $q = Normalize $app
+    $aliases = @{
+      'edge' = 'msedge'; 'microsoftedge' = 'msedge'; 'googlechrome' = 'chrome';
+      'spotifypremium' = 'spotify'; 'windowsmediaplayer' = 'zunemusic';
+      'mediaplayer' = 'zunemusic'
+    }
+    if ($aliases.ContainsKey($q)) { $q = $aliases[$q] }
+    $candidates = @($sessions | Where-Object { (Normalize $_.SourceAppUserModelId).Contains($q) })
+    if ($candidates.Count -eq 0) { throw "No active media session for $app." }
+    foreach ($candidate in $candidates) {
+      if ($candidate.GetPlaybackInfo().PlaybackStatus.ToString() -eq 'Playing') { $session = $candidate; break }
+    }
+    if (-not $session) { $session = $candidates[0] }
+  } else {
+    foreach ($candidate in $sessions) {
+      if ($candidate.GetPlaybackInfo().PlaybackStatus.ToString() -eq 'Playing') { $session = $candidate; break }
+    }
+    if (-not $session) { $session = $mgr.GetCurrentSession() }
+    if (-not $session) { $session = $sessions[0] }
+  }
+  if (-not $session) { throw 'No active media session found.' }
+  $label = AppLabel $session.SourceAppUserModelId
+  $props = $null
+  try { $props = Await ($session.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]) } catch {}
+  $title = if ($props) { [string]$props.Title } else { '' }
+  $artist = if ($props) { [string]$props.Artist } else { '' }
+  $info = $session.GetPlaybackInfo()
+  if ($action -eq 'status') {
+    $state = switch ($info.PlaybackStatus.ToString()) {
+      'Playing' { 'playing' }
+      'Paused' { 'paused' }
+      'Stopped' { 'stopped' }
+      'Changing' { 'changing' }
+      default { $info.PlaybackStatus.ToString().ToLowerInvariant() }
+    }
+    $what = $title
+    if ($title -and $artist) { $what = "$title by $artist" }
+    if ($what) { $message = "$label is $state`: $what." }
+    else { $message = "$label is $state." }
+    $result = @{ ok = $true; message = $message }
+  } else {
+    $ok = $false
+    switch ($action) {
+      'play' { $ok = Await ($session.TryPlayAsync()) ([bool]) }
+      'pause' { $ok = Await ($session.TryPauseAsync()) ([bool]) }
+      'toggle' { $ok = Await ($session.TryTogglePlayPauseAsync()) ([bool]) }
+      'next' { $ok = Await ($session.TrySkipNextAsync()) ([bool]) }
+      'previous' { $ok = Await ($session.TrySkipPreviousAsync()) ([bool]) }
+      default { throw "Unknown media action: $action." }
+    }
+    if (-not $ok) { throw "The media app did not allow the $action action." }
+    $message = switch ($action) {
+      'play' { "Playing media in $label." }
+      'pause' { "Paused $label." }
+      'toggle' { "Toggled playback in $label." }
+      'next' { "Skipped to the next track in $label." }
+      'previous' { "Went to the previous track in $label." }
+    }
+    $result = @{ ok = $true; message = $message }
+  }
+} catch {
+  $result = @{ ok = $false; error = $_.Exception.Message }
+}
+$result | ConvertTo-Json -Compress
+"""
+
+
+def media_control(action, app=None):
+    """Control a Windows media session through System Media Transport Controls."""
+    if not isinstance(action, str):
+        return False, "Invalid media action."
+    action = action.strip().lower()
+    if action not in MEDIA_ACTIONS:
+        return False, f"Unknown media action: {action or '(none)'}."
+    if app is not None:
+        if not isinstance(app, str) or len(app) > 100 or any(ord(char) < 32 for char in app):
+            return False, "Invalid app name."
+        app = app.strip()
+    else:
+        app = ""
+    script = MEDIA_SCRIPT.replace(
+        "__ACTION_B64__",
+        base64.b64encode(action.encode("utf-8")).decode("ascii"),
+    ).replace(
+        "__APP_B64__",
+        base64.b64encode(app.encode("utf-8")).decode("ascii"),
+    )
+    try:
+        proc = run_cmd(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+            20,
+        )
+    except Exception as error:  # noqa: BLE001
+        return False, f"Media control failed: {error}"
+    out = (proc.stdout or "").strip()
+    try:
+        data = json.loads(out) if out else {}
+    except Exception:
+        data = {}
+    if isinstance(data, dict) and data.get("ok") is True:
+        return True, str(data.get("message") or "Media control succeeded.")
+    detail = data.get("error") if isinstance(data, dict) else None
+    if not detail:
+        detail = (proc.stderr or out or "Media control failed.").strip()[-300:]
+    return False, str(detail)
 
 
 DRIVE_RE = re.compile(r"^([A-Za-z]):(.*)$", re.S)
