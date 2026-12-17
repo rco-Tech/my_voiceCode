@@ -287,7 +287,8 @@ test("the target is not looked up while the app is hidden", async () => {
 
 test("overlapping target lookups share one request", async () => {
   const app = boot()
-  await sleep(10)
+  // Wait for the boot lookup to finish; 10 ms can be too short on a slow runner.
+  for (let i = 0; i < 100 && !/demo/.test(app.el("target").textContent); i++) await sleep(5)
   const before = app.lookups()
   app.focus()
   app.focus()
