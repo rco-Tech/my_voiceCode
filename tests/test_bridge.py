@@ -642,6 +642,48 @@ class BridgeTest(unittest.TestCase):
         # The shared template itself is never modified by a browser session.
         self.assertNotIn("browser", names(bridge.SESSION_PAYLOAD["session"]))
 
+    def test_media_tool_is_added_only_on_windows(self):
+        names = lambda session: [d["name"] for d in session["tools"][0]["functionDeclarations"]]
+        android = bridge.build_session_payload()["session"]
+        self.assertNotIn("media", names(android))
+        self.assertNotIn("check what is playing", bridge.build_gpt_session_payload()["instructions"])
+        windows = bridge.load_platform("windows")
+        with mock.patch.object(bridge, "PLATFORM", windows):
+            session = bridge.build_session_payload()["session"]
+            self.assertIn("media", names(session))
+            self.assertTrue(any("media tool" in part["text"] for part in session["systemInstruction"]["parts"]))
+            self.assertIn("check what is playing", bridge.build_gpt_session_payload()["instructions"])
+
+    def test_media_endpoint_controls_windows_media_sessions(self):
+        windows = bridge.load_platform("windows")
+        with mock.patch.object(bridge, "PLATFORM", windows), mock.patch.object(
+            windows, "media_control", return_value=(True, "Paused Spotify.")
+        ) as media:
+            status, text, _ = self.request("POST", "/media", {"action": "pause", "app": "Spotify"})
+            self.assertEqual((status, json.loads(text)["message"]), (200, "Paused Spotify."))
+            media.assert_called_once_with("pause", "Spotify")
+
+            self.assertEqual(self.request("POST", "/media", {"action": "next"})[0], 200)
+            media.assert_called_with("next", None)
+
+            media.return_value = (False, "Unknown media action: dance.")
+            status, text, _ = self.request("POST", "/media", {"action": "dance"})
+            self.assertEqual((status, json.loads(text)["error"]), (400, "Unknown media action: dance."))
+
+            media.return_value = (False, "No active media session found.")
+            status, text, _ = self.request("POST", "/media", {"action": "play"})
+            self.assertEqual((status, json.loads(text)["error"]), (502, "No active media session found."))
+
+            media.reset_mock()
+            for bad in ({}, {"action": 3}, {"action": "play", "app": 7}):
+                self.assertEqual(self.request("POST", "/media", bad)[0], 400)
+            media.assert_not_called()
+
+        status, text, _ = self.request("POST", "/media", {"action": "play"})
+        self.assertEqual(status, 400)
+        self.assertIn("not available", json.loads(text)["error"])
+        self.assertEqual(self.request("POST", "/media", {"action": "play"}, paired=False)[0], 401)
+
     # Voice engines (Gemini and GPT-Live)
 
     def test_voice_endpoint_picks_an_available_engine(self):

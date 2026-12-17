@@ -262,6 +262,39 @@ BROWSER_INSTRUCTION = (
     "open, search, close, reload, or go back/forward in the user's browser tabs when asked."
 )
 
+MEDIA_TOOL = {
+    "name": "media",
+    "description": (
+        "Control media playback in an app on the PC. Actions: status reports what "
+        "is playing and whether it is playing or paused; play, pause, toggle, next "
+        "and previous control the player. Pass app (for example Spotify or Edge) "
+        "when the user names a player."
+    ),
+    "parameters": {
+        "type": "OBJECT",
+        "properties": {
+            "action": {
+                "type": "STRING",
+                "description": "status, play, pause, toggle, next or previous.",
+            },
+            "app": {
+                "type": "STRING",
+                "description": "Optional player/app name, such as Spotify or Edge.",
+            },
+        },
+        "required": ["action"],
+    },
+}
+MEDIA_INSTRUCTION = (
+    "You can also control media playback with the media tool: use it to play, "
+    "pause, toggle, skip to the next or previous track, or check what is playing "
+    "in Spotify or another media app. Pass app when the user names a player."
+)
+
+
+def supports_media():
+    return callable(getattr(PLATFORM, "media_control", None))
+
 SESSION_PAYLOAD = {
     "model": "gemini-3.8-live",
     "session": {
@@ -407,6 +440,11 @@ def gpt_live_instruction(browser=False):
         "- open a website, link or URL;",
         "- open a local file or an app.",
     ]
+    if supports_media():
+        parts.append(
+            "- play, pause, skip to the next or previous track, or check what is "
+            "playing in a media app such as Spotify or Edge."
+        )
     if browser:
         parts.append(
             "- list, switch, open, search, close, reload, or go back/forward in "
@@ -517,6 +555,9 @@ def build_session_payload(history=False, resume=None, browser=False):
     if browser:
         session["tools"][0]["functionDeclarations"].append(BROWSER_TOOL)
         session["systemInstruction"]["parts"].append({"text": BROWSER_INSTRUCTION})
+    if supports_media():
+        session["tools"][0]["functionDeclarations"].append(MEDIA_TOOL)
+        session["systemInstruction"]["parts"].append({"text": MEDIA_INSTRUCTION})
     memory = read_user_memory()
     if memory:
         session["systemInstruction"]["parts"].append(
@@ -1796,6 +1837,26 @@ class Handler(BaseHTTPRequestHandler):
             ok, message = PLATFORM.open_app(app)
             if not ok:
                 self._send(502 if "installed" in message or "launch" in message else 400, json.dumps({"error": message}))
+            else:
+                self._send(200, json.dumps({"ok": True, "message": message}))
+            return
+
+        if path == "/media":
+            control = getattr(PLATFORM, "media_control", None)
+            if not callable(control):
+                self._send(400, json.dumps({"error": "Media control is not available on this platform."}))
+                return
+            action = body.get("action")
+            app = body.get("app")
+            if not isinstance(action, str) or not action.strip():
+                self._send(400, json.dumps({"error": "No media action specified."}))
+                return
+            if app is not None and not isinstance(app, str):
+                self._send(400, json.dumps({"error": "Invalid app name."}))
+                return
+            ok, message = control(action, app)
+            if not ok:
+                self._send(400 if "Invalid" in message or "Unknown media action" in message else 502, json.dumps({"error": message}))
             else:
                 self._send(200, json.dumps({"ok": True, "message": message}))
             return

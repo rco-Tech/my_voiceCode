@@ -73,6 +73,10 @@ class WindowsWordingTest(unittest.TestCase):
             self.assertTrue(callable(getattr(self.windows, name, None)), name)
             self.assertTrue(callable(getattr(self.android, name, None)), name)
 
+    def test_media_control_is_windows_only(self):
+        self.assertTrue(callable(getattr(self.windows, "media_control", None)))
+        self.assertFalse(callable(getattr(self.android, "media_control", None)))
+
 
 class WindowsOpencodeTest(unittest.TestCase):
     def setUp(self):
@@ -252,6 +256,58 @@ class WindowsAppsTest(unittest.TestCase):
         self.assertIsNone(self.windows.notify_call(True, True))
         self.assertIsNone(self.windows.notify_call(False))
         self.assertEqual(self.commands, [])
+
+
+class WindowsMediaTest(unittest.TestCase):
+    def setUp(self):
+        self.windows = bridge.load_platform("windows")
+
+    def test_media_actions_run_the_smtc_script(self):
+        calls = []
+
+        def fake(command, timeout, cwd=None):
+            calls.append((command, timeout))
+            return subprocess.CompletedProcess(
+                command, 0, json.dumps({"ok": True, "message": "Paused Spotify."}), ""
+            )
+
+        with mock.patch.object(self.windows, "run_cmd", fake):
+            self.assertEqual(
+                self.windows.media_control("pause", "Spotify"),
+                (True, "Paused Spotify."),
+            )
+        self.assertEqual(len(calls), 1)
+        command, timeout = calls[0]
+        self.assertEqual(command[0], "powershell.exe")
+        self.assertEqual(command[1:3], ["-NoProfile", "-NonInteractive"])
+        self.assertEqual(timeout, 20)
+
+    def test_media_control_errors_and_validation(self):
+        with mock.patch.object(self.windows, "run_cmd") as run:
+            self.assertEqual(self.windows.media_control("dance"), (False, "Unknown media action: dance."))
+            self.assertEqual(self.windows.media_control(3), (False, "Invalid media action."))
+            self.assertEqual(self.windows.media_control("play", 7), (False, "Invalid app name."))
+            self.assertEqual(self.windows.media_control("play", "Spotify\ncalc"), (False, "Invalid app name."))
+            run.assert_not_called()
+
+        with mock.patch.object(
+            self.windows,
+            "run_cmd",
+            return_value=subprocess.CompletedProcess(["powershell.exe"], 0, json.dumps({"ok": False, "error": "No active media session found."}), ""),
+        ):
+            self.assertEqual(self.windows.media_control("next"), (False, "No active media session found."))
+
+        with mock.patch.object(self.windows, "run_cmd", side_effect=RuntimeError("boom")):
+            ok, message = self.windows.media_control("play")
+            self.assertFalse(ok)
+            self.assertIn("Media control failed", message)
+
+        with mock.patch.object(
+            self.windows,
+            "run_cmd",
+            return_value=subprocess.CompletedProcess(["powershell.exe"], 1, "", "shell failed"),
+        ):
+            self.assertEqual(self.windows.media_control("previous"), (False, "shell failed"))
 
 
 class WindowsFileKindTest(unittest.TestCase):
