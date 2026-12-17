@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -25,7 +25,7 @@ jobs:
         with:
           node-version: 22
       - name: Check Python syntax
-        run: python -m py_compile shared/bridge/server.py shared/bridge/runner.py platforms/android/bridge_platform.py platforms/windows/bridge_platform.py platforms/browser-extension/build.py
+        run: python -m py_compile shared/bridge/server.py shared/bridge/runner.py platforms/android/bridge_platform.py platforms/windows/bridge_platform.py platforms/macos/bridge_platform.py platforms/browser-extension/build.py
       - name: Check JavaScript syntax
         run: |
           node --check shared/web/app.js
@@ -46,9 +46,13 @@ jobs:
           }
           if ($failed) { exit 1 }
       - name: Check shell syntax
-        if: runner.os == 'Linux'
+        if: runner.os != 'Windows'
         run: |
-          for file in install.sh platforms/android/install.sh platforms/android/scripts/*; do bash -n "$file"; done
+          for file in install.sh platforms/android/install.sh platforms/android/scripts/* \
+            platforms/macos/install.sh platforms/macos/uninstall.sh platforms/macos/launcher.sh \
+            platforms/macos/scripts/*; do
+            bash -n "$file"
+          done
       - name: Bridge tests
         run: python -m unittest discover -s tests
       - name: App tests

@@ -210,6 +210,15 @@ class BridgeTest(unittest.TestCase):
         with mock.patch.object(bridge, "PLATFORM", windows):
             status, text, _ = self.request("GET", "/health", paired=False)
         self.assertEqual(json.loads(text), {"ok": True, "platform": "windows"})
+        macos = bridge.load_platform("macos")
+        with mock.patch.object(bridge, "PLATFORM", macos):
+            status, text, _ = self.request("GET", "/health", paired=False)
+        self.assertEqual(json.loads(text), {"ok": True, "platform": "macos"})
+
+    def test_platform_name_maps_operating_systems(self):
+        self.assertEqual(bridge.platform_name("win32"), "windows")
+        self.assertEqual(bridge.platform_name("darwin"), "macos")
+        self.assertEqual(bridge.platform_name("linux"), "android")
 
     def test_icons_only_serve_plain_names(self):
         self.assertEqual(self.request("GET", "/icons/icon-192.png", paired=False)[0], 200)
@@ -224,6 +233,18 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(status, 401)
         self.assertEqual(json.loads(text)["error"], windows.NOT_PAIRED)
         self.assertNotIn("Termux", text)
+
+    def test_macos_wording_and_tools(self):
+        macos = bridge.load_platform("macos")
+        with mock.patch.object(bridge, "PLATFORM", macos):
+            status, text, _ = self.request("GET", "/target", paired=False)
+            self.assertEqual(status, 401)
+            self.assertEqual(json.loads(text)["error"], macos.NOT_PAIRED)
+            self.assertNotIn("Termux", text)
+            names = lambda session: [d["name"] for d in session["tools"][0]["functionDeclarations"]]
+            self.assertNotIn("media", names(bridge.build_session_payload()["session"]))
+            self.assertNotIn("check what is playing", bridge.build_gpt_session_payload()["instructions"])
+            self.assertIn("on the user's Mac", bridge.gpt_live_instruction())
 
     def test_pythonw_writes_to_a_log_file(self):
         with mock.patch.object(bridge, "STATE_DIR", self.home), mock.patch.object(

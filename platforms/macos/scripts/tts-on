@@ -1,0 +1,7 @@
+#!/bin/bash
+rm -f "$HOME/.config/opencode/tts-off"
+echo "Spoken replies: ON"
+if [ ! -f "$HOME/.config/opencode/plugins/tts.ts" ]; then
+  echo "The plugin is not installed yet. Re-run platforms/macos/install.sh with --tts."
+fi
+exit 0

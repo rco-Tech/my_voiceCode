@@ -1,0 +1,123 @@
+#!/bin/bash
+# Start the my voiceCode bridge, open the app and pair the browser.
+#
+#   voice-web          start the bridge, open the app and pair the browser
+#   voice-web --pair   print the pairing link, to open in a different browser
+#   voice-web --start  start the bridge only (used at sign-in)
+#   voice-web --stop   stop the bridge
+#
+# VOICE_PORT changes the port (default 8787). It is remembered in the state
+# folder, so the bridge uses the same port after a restart.
+set -u
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+RESOURCES="$(cd "$SCRIPT_DIR/.." && pwd)"
+APP_DIR="$RESOURCES/app"
+STATE_DIR="$HOME/Library/Application Support/my_voiceCode"
+PORT_FILE="$STATE_DIR/port"
+PID_FILE="$STATE_DIR/server.pid"
+ACTION="open"
+
+for arg in ${1+"$@"}; do
+  case "$arg" in
+    --pair) ACTION="pair" ;;
+    --start) ACTION="start" ;;
+    --stop) ACTION="stop" ;;
+    *)
+      echo "Unknown option: $arg"
+      exit 2
+      ;;
+  esac
+done
+
+if [ "$ACTION" = "stop" ]; then
+  exec "$SCRIPT_DIR/voice-web-stop"
+fi
+
+PORT="${VOICE_PORT:-}"
+if [ -z "$PORT" ] || ! printf '%s' "$PORT" | grep -Eq '^[0-9]+$'; then
+  PORT=""
+  if [ -f "$PORT_FILE" ]; then
+    PORT="$(tr -dc '0-9' < "$PORT_FILE" 2>/dev/null || true)"
+  fi
+  if [ -z "$PORT" ]; then PORT=8787; fi
+fi
+URL="http://127.0.0.1:$PORT"
+
+healthy() {
+  /usr/bin/curl -fsS --max-time 2 "$URL/health" >/dev/null 2>&1
+}
+
+pair_url() {
+  if [ ! -f "$STATE_DIR/bridge-token" ]; then return 1; fi
+  token="$(tr -d '[:space:]' < "$STATE_DIR/bridge-token" 2>/dev/null || true)"
+  if [ -z "$token" ]; then return 1; fi
+  printf '%s/#pair=%s\n' "$URL" "$token"
+}
+
+if healthy; then
+  echo "my voiceCode is already running: $URL"
+else
+  PYTHON_FILE="$APP_DIR/python-path.txt"
+  if [ ! -f "$PYTHON_FILE" ]; then
+    echo "Python is not recorded yet. Run platforms/macos/install.sh again."
+    exit 1
+  fi
+  PYTHON="$(tr -d '\r\n' < "$PYTHON_FILE")"
+  if [ -z "$PYTHON" ] || [ ! -x "$PYTHON" ]; then
+    echo "The recorded Python was not found: $PYTHON. Run platforms/macos/install.sh again."
+    exit 1
+  fi
+  SERVER="$APP_DIR/server.py"
+  if [ ! -f "$SERVER" ]; then
+    echo "server.py is missing. Run platforms/macos/install.sh again."
+    exit 1
+  fi
+  mkdir -p "$STATE_DIR"
+  cd "$APP_DIR" || exit 1
+  VOICE_PORT="$PORT" /usr/bin/nohup "$PYTHON" "$SERVER" >>"$STATE_DIR/server.log" 2>&1 </dev/null &
+  BRIDGE_PID=$!
+  printf '%s\n' "$BRIDGE_PID" > "$PID_FILE"
+
+  ok=0
+  i=0
+  while [ "$i" -lt 60 ]; do
+    if healthy; then
+      ok=1
+      break
+    fi
+    if ! kill -0 "$BRIDGE_PID" 2>/dev/null; then
+      break
+    fi
+    i=$((i + 1))
+    sleep 0.2
+  done
+  if [ "$ok" -ne 1 ]; then
+    if kill -0 "$BRIDGE_PID" 2>/dev/null; then
+      kill "$BRIDGE_PID" 2>/dev/null || true
+    fi
+    rm -f "$PID_FILE"
+    echo "my voiceCode did not start. Check $STATE_DIR/server.log."
+    if [ -f "$STATE_DIR/server.log" ]; then
+      tail -n 4 "$STATE_DIR/server.log" 2>/dev/null || true
+    fi
+    exit 1
+  fi
+  printf '%s\n' "$PORT" > "$PORT_FILE"
+  echo "my voiceCode started: $URL (pid $BRIDGE_PID)"
+fi
+
+if [ "$ACTION" = "start" ]; then exit 0; fi
+
+PAIR="$(pair_url || true)"
+if [ -z "$PAIR" ]; then
+  echo "Could not read the pairing token. Restart the bridge."
+  exit 1
+fi
+if [ "$ACTION" = "pair" ]; then
+  echo "Open this link once in the browser you use for my voiceCode."
+  echo "Keep it private: it gives access to the bridge."
+  echo "$PAIR"
+  exit 0
+fi
+/usr/bin/open "$PAIR" 2>/dev/null || echo "Open this link in your browser: $PAIR"
+exit 0

@@ -8,9 +8,9 @@ TOOL    OpenCode ← What project are we in?
 GEMINI  We're in ~/projects/my_voiceCode.
 ```
 
-> **Targeting rule:** `ask_opencode` targets the **sole running** OpenCode session; if there is no single running session, it falls back to the **latest** session. On Windows you can also pick a session from the list in the header; the chosen session stays until you change it. The PWA header shows the current target project and agent — check it before you speak. It refreshes every 30 seconds while the app is visible. Before a voice request, the target session and agent are checked; the request then runs in a private **Voice assistant** session forked from the target (copying its conversation history), so voice commands do not queue behind whatever is happening in your main session. The private session is reused and hidden from the app's session picker.
+> **Targeting rule:** `ask_opencode` targets the **sole running** OpenCode session; if there is no single running session, it falls back to the **latest** session. On Windows and macOS you can also pick a session from the list in the header; the chosen session stays until you change it. The PWA header shows the current target project and agent — check it before you speak. It refreshes every 30 seconds while the app is visible. Before a voice request, the target session and agent are checked; the request then runs in a private **Voice assistant** session forked from the target (copying its conversation history), so voice commands do not queue behind whatever is happening in your main session. The private session is reused and hidden from the app's session picker.
 
-Realtime **voice** for [OpenCode](https://opencode.ai) on Android/Termux and Windows. Android uses Gemini Live; Windows and the browser extension use Gemini Live when OpenCode offers it, and otherwise fall back to an OpenCode-allowed **GPT-Live** model over WebRTC. The **bridge runs locally on your device** (keys stay in OpenCode's credential store), while audio and recent transcript context go to the selected voice model through OpenCode. You get a local PWA, a split-screen mini bar on Android, a Start-menu app on Windows, and tools that can drive Google Maps, apps and files, and your active OpenCode chat.
+Realtime **voice** for [OpenCode](https://opencode.ai) on Android/Termux, Windows and macOS. Android uses Gemini Live; Windows, macOS and the browser extension use Gemini Live when OpenCode offers it, and otherwise fall back to an OpenCode-allowed **GPT-Live** model over WebRTC. The **bridge runs locally on your device** (keys stay in OpenCode's credential store), while audio and recent transcript context go to the selected voice model through OpenCode. You get a local PWA, a split-screen mini bar on Android, a Start-menu app on Windows, a `my voiceCode.app` bundle on macOS, and tools that can drive Google Maps, apps and files, and your active OpenCode chat.
 
 <p align="center">
   <img src="shared/web/icons/icon-192.png" width="120" alt="my voiceCode icon" />
@@ -20,21 +20,22 @@ Realtime **voice** for [OpenCode](https://opencode.ai) on Android/Termux and Win
 
 ## Features
 
-- **Realtime voice conversation** with Gemini 3.8 Live when available, or GPT-Live (`gpt-live-1.1`) over a server-brokered WebRTC session on Windows and in the browser extension when Gemini is blocked by OpenCode policy. Android keeps using Gemini.
+- **Realtime voice conversation** with Gemini 3.8 Live when available, or GPT-Live (`gpt-live-1.1`) over a server-brokered WebRTC session on Windows, macOS and in the browser extension when Gemini is blocked by OpenCode policy. Android keeps using Gemini.
 - **Installable PWA (installs as my voiceCode)** with a home-screen icon, dark UI, waveform, and a compact split-screen mode.
 - **Windows installer** — installs for the current user (no admin), adds Start-menu shortcuts and a sign-in bridge starter, and uninstalls without leftovers. `voice-web`, `voice-web --pair`, `voice-web --stop` and `voice-web-stop` match the Android commands.
+- **macOS app** — installs a per-user `~/Applications/my voiceCode.app` bundle, helper commands in `~/.local/bin`, a launch-at-login LaunchAgent, an optional TTS plugin and uninstaller; the Mac app uses the same bridge commands as Windows. See [`platforms/macos/`](platforms/macos/README.md).
 - **Browser extension (Edge/Chrome side panel)** — the same voice UI stays beside any page, pairs automatically from the browser cookie or a pasted pairing link, shows call state on the toolbar badge, has call/mute shortcuts, can pop out into its own window, opens `open_url`/`open_maps` results in tabs, and adds voice control of browser tabs (`list`, `switch`, `open`, `search`, `close`, `reload`, `back`, `forward`). See [`platforms/browser-extension/`](platforms/browser-extension/README.md).
-- **Session picker (Windows)** — the header lists OpenCode sessions and remembers the one you choose; the agent-change check still applies.
+- **Session picker (Windows and macOS)** — the header lists OpenCode sessions and remembers the one you choose; the agent-change check still applies.
 - **Split-screen friendly**: a fixed mini bar (`Call · wave · Mute · End`) survives Samsung split-screen; the transcript auto-scrolls and stays scrollable.
 - **Voice tools**
   - `ask_opencode` — sends a request to your active OpenCode chat and speaks its reply. If it takes longer than 15 seconds you can keep talking; the result is announced when it is ready (tasks are followed for up to 2 hours).
   - `open_maps` — sends a Google Maps route to a destination.
   - `open_url` — opens an http(s) link.
-  - `open_file` — opens a local file or folder. On Windows, text and code open in an editor (Notepad by default; set `VOICE_EDITOR` to change it), documents/images/audio/video open in their default app, and other file types (including `.bat`, `.exe`, `.ps1`) are only shown in Explorer.
-  - `open_app` — launches an installed app by name (or Android package name). On Windows it uses the Start-menu app list and asks which app you mean when several match.
+  - `open_file` — opens a local file or folder. On Windows and macOS, text and code open in an editor (TextEdit by default on macOS; Notepad on Windows, configurable with `VOICE_EDITOR`), documents/images/audio/video open in their default app, and other file types (including `.bat`, `.exe`, `.ps1` on Windows and `.app`, `.command`, `.pkg`, `.scpt` bundles on macOS) are only revealed in Explorer/Finder.
+  - `open_app` — launches an installed app by name (or Android package name). On Windows it uses the Start-menu app list and on macOS scans the Applications folders; both ask which app you mean when several match.
   - `media` (Windows) — controls playback in Spotify, a browser, or any app with Windows media controls: play, pause, toggle, next/previous track, and “what’s playing” status. Pass an app name (for example Spotify or Edge) to choose between open players.
 - **Notification controls (Android)** — Mute / End from the notification shade while a call runs.
-- **Optional TTS plugin** — OpenCode chat replies can be spoken in the terminal, automatically muted during voice calls (Termux on Android; Windows System.Speech on Windows).
+- **Optional TTS plugin** — OpenCode chat replies can be spoken in the terminal, automatically muted during voice calls (Termux on Android; Windows System.Speech on Windows; macOS `say` on macOS).
 - **Conversation continuity** — the visible transcript is stored on the device, restored after a reload/restart, and injected into new voice sessions after focus loss or a reconnect. A two-tap **Clear** button resets it.
 - **Tappable links** — URLs in messages are clickable; local file paths get **View file** (shown inside the app) and **Open in app** buttons underneath (built-in `/view` route and Android default app for that file type), and labeled tool and Markdown links also show the full URL underneath as a second tap target.
 - **Local bridge, cloud voice** — the bridge binds to `127.0.0.1` and provider keys stay in OpenCode's credential store; microphone audio and the latest transcript context are sent to the selected Gemini Live or GPT-Live voice model.
@@ -96,6 +97,14 @@ With Gemini the browser talks to Google **directly** for audio; the bridge only 
 - A voice model available through OpenCode: Gemini Live if your OpenCode offers it, otherwise an allowed GPT-Live model (for example `gpt-live-1.1`). Check with `opencode api get /api/experimental/voice/models`.
 - No administrator rights are needed.
 
+### macOS requirements
+
+- **macOS 12 or newer** (Apple silicon or Intel), Chrome, Edge or Safari.
+- **Python 3.9 or newer** (from python.org, Homebrew, or the Xcode Command Line Tools). You can point `VOICE_PYTHON` at a specific `python3`.
+- **OpenCode** installed (`~/.opencode/bin/opencode`, Homebrew, or anywhere on `PATH`; `VOICE_OPENCODE` overrides it).
+- A voice model available through OpenCode, as for Windows.
+- No administrator rights are needed.
+
 ## Quick start
 
 ### Windows
@@ -126,6 +135,26 @@ Then:
 4. Pick the OpenCode session from the list in the header when you have more than one project open.
 5. Uninstall from the Start menu (**Uninstall my voiceCode**) or by running `uninstall.cmd` in the app folder; the uninstaller removes the app, state, shortcuts, the PATH entry and our TTS plugin (your own OpenCode config is left alone).
 
+### macOS
+
+From the repository folder:
+
+```bash
+git clone https://github.com/rco-Tech/my_voiceCode.git
+cd my_voiceCode
+platforms/macos/install.sh
+```
+
+The installer builds `~/Applications/my voiceCode.app`, copies the bridge and shared page inside it, puts `voice-web`, `voice-web-stop`, `tts-on` and `tts-off` wrappers in `~/.local/bin`, keeps private data (token, memory, log, chosen session) in `~/Library/Application Support/my_voiceCode`, records the Python path, builds the browser extension into the bundle, adds a LaunchAgent (`~/Library/LaunchAgents/com.rco-tech.myvoicecode.plist`) that starts the bridge at login, and adds `~/.local/bin` to `~/.zshrc` when needed. Options: `--tts`, `--no-startup`, `--no-path`, `--quiet`. See [`platforms/macos/README.md`](platforms/macos/README.md).
+
+Then:
+
+1. Run `voice-web` from a new terminal (or open **my voiceCode** in `~/Applications`). It starts the bridge hidden, opens the paired app in your default browser and pairs it. `voice-web --pair` prints the link, `voice-web --start` starts the bridge only, and `voice-web --stop` / `voice-web-stop` stop it.
+2. Click **Call**, allow the microphone, and talk.
+3. In Chrome or Edge choose *Install page as app* (Safari: *Add to Dock*) so it has its own window and icon.
+4. Pick the OpenCode session from the list in the header when you have more than one project open.
+5. Uninstall with `platforms/macos/uninstall.sh` (or `~/Applications/my voiceCode.app/Contents/Resources/bin/uninstall.sh`); it removes the app, state, helpers, LaunchAgent, PATH block and our TTS plugin, leaving your own OpenCode config alone.
+
 ### Edge / Chrome side panel extension
 
 ```powershell
@@ -134,7 +163,9 @@ python platforms\browser-extension\build.py
 
 Open `edge://extensions` or `chrome://extensions`, enable **Developer mode**,
 click **Load unpacked** and choose `platforms/browser-extension/dist` (the
-Windows installer also builds a copy into `%LOCALAPPDATA%\Programs\my_voiceCode\extension`).
+Windows installer builds a copy into `%LOCALAPPDATA%\Programs\my_voiceCode\extension`
+and the macOS installer builds one into
+`~/Applications/my voiceCode.app/Contents/Resources/app/extension`).
 Click the pinned **my voiceCode** toolbar icon to open the side panel. It pairs
 itself from a paired browser tab's cookie, or paste the link from
 `voice-web --pair`. `Alt+Shift+V` starts/ends a call, `Alt+Shift+M` toggles mute;
@@ -203,6 +234,8 @@ Then:
 
 On **Windows**: `open_url` and `open_maps` open in your default browser. `open_app` matches names from the Start-menu app list (desktop and Store apps; uninstallers are skipped and several matches are read back so Gemini can ask which one). `media` uses Windows System Media Transport Controls, so it works with any app that publishes a media session (Spotify, browsers, media players) without additional credentials. `open_file` opens text/code in an editor (Notepad by default, configurable with `VOICE_EDITOR`), common documents/images/audio/video in their default app, and everything else only in Explorer; it never runs `.bat`, `.exe`, `.ps1` or other files. The viewer and tool paths are limited to your home folder and the folder of the current OpenCode session; network and device paths (`\\server\…`, `\\?\…`) and names containing `:` are refused before Windows touches them. The app's own files live in `%LOCALAPPDATA%\Programs\my_voiceCode`, private state in `%LOCALAPPDATA%\my_voiceCode`.
 
+On **macOS**: `open_url` and `open_maps` open in your default browser. `open_app` scans `/Applications`, `~/Applications`, `/System/Applications` and `CoreServices` (one folder deep for Utilities or vendor folders), caches the list and refreshes on a miss; several matches are read back so the assistant can ask which one. `open_file` opens text/code in TextEdit (or `VOICE_EDITOR`, for example `code -n`), documents/images/audio/video in their default app, folders in Finder, and everything else — including `.app`, `.command`, `.pkg`, `.dmg`, `.scpt` and type-less executables — only in Finder, never by running it. Allowed paths are your home folder and the current session folder. The app lives in `~/Applications/my voiceCode.app`, private state in `~/Library/Application Support/my_voiceCode`.
+
 ### Android limitations
 
 - Android blocks background apps (Termux) from launching activities, so the automatic app/route launch may need the **tool link tap** in the transcript. The page also pre-opens a helper tab to improve automatic launches.
@@ -243,6 +276,8 @@ tts-off   # spoken replies OFF
 
 During a voice call the page creates `~/.config/opencode/voice-call`, and the TTS plugin skips speaking to avoid double audio. Logs: `~/.config/opencode/tts.log`.
 
+On Windows (`install.cmd --tts`) the plugin speaks through Windows System.Speech; on macOS (`platforms/macos/install.sh --tts`) it uses `/usr/bin/say`; both provide `tts-on` and `tts-off` helper commands and the same `tts.ts` plugin path.
+
 Reload OpenCode plugins after installing: `/reload` in the TUI, or:
 
 ```bash
@@ -260,12 +295,14 @@ opencode api post /api/location/reload
 
 - **Termux:Boot**: `install.sh` places `~/.termux/boot/voice-web.sh`; open the Termux:Boot app once to enable it.
 - Or run `voice-web` once after boot. `voice-web-stop` stops the bridge and releases the wake lock.
+- **Windows**: sign-in shortcut `my voiceCode bridge` runs `voice-web --start` (`--no-startup` skips it).
+- **macOS**: LaunchAgent `com.rco-tech.myvoicecode.plist` runs `voice-web --start` at login (`--no-startup` skips/removes it). If macOS asks to allow background items, approve **my voiceCode** in System Settings → General → Login Items.
 
 ## Security & privacy
 
 - The bridge binds to **127.0.0.1**; it is not reachable from other devices.
 - **Pairing:** other apps on the phone can also reach `127.0.0.1`, so the bridge only answers paired browsers. `voice-web` pairs the browser it opens using a random token in `~/.local/share/opencode-voice/bridge-token`, which the browser keeps as an `HttpOnly`, `SameSite=Strict` cookie. Keep the token and pairing link private. To unpair every browser, delete `bridge-token` and run `voice-web` again. Requests from other websites or hostnames are refused.
-- **User memory:** if `memory.md` exists, up to 6,000 characters of it are sent to the voice model with each new session.
+- **User memory:** if `memory.md` exists, up to 6,000 characters of it are sent to the voice model with each new session. On macOS the installer copies a repository `memory.md` into `~/Library/Application Support/my_voiceCode` when the state folder has none yet.
 - The local `/view` route renders files and folder listings only inside the Termux home folder (paths are resolved and checked, previews are capped at 2 MB, and HTML is escaped). Its **Open in default app** button and `POST /open-file` hand validated files to `termux-open` with the appropriate MIME type.
 - **Cloud voice:** microphone audio is sent to the selected voice model (Google Gemini Live, or GPT-Live through OpenCode). On every new session/reconnect, the latest ~12,000 characters of the visible transcript may also be sent as conversation history. Clear in the header starts a new transcript.
 - Voice provider keys stay in OpenCode's credential store; for Gemini the bridge requests **single-use ephemeral tokens** for each call, and for GPT-Live it brokers the WebRTC session through OpenCode without exposing credentials to the page. No API keys, tokens, logs, PIDs, or caches are committed (`.gitignore`).
@@ -334,7 +371,13 @@ Tested with **OpenCode v2.2.7** using V2 permission syntax (`agents.<name>.permi
 | Windows: “Found only the OpenCode command shim” | The bridge needs `opencode.exe`, not `opencode.cmd`. Install OpenCode for Windows or set `VOICE_OPENCODE` to the full path of `opencode.exe`. |
 | Windows: app won’t open a file | Only the home folder and the current session’s folder are allowed. Some types are only shown in Explorer by design. |
 | Windows: voice says it can’t find an app | Use its Start-menu name, or answer which of the several matches it asks about. |
-| “Unsupported voice model: gemini-3.8-live” | Android needs OpenCode to offer a Gemini Live model (`opencode api get /api/experimental/voice/models`). A stored Gemini key is not enough when the OpenCode account/workspace policy denies `provider.use` for `google` (only `opencode`/`opencode-go` allowed); allow Google in OpenCode or use a workspace without that restriction. On Windows and the extension the app automatically tries an available GPT-Live model instead. |
+| macOS: `voice-web: command not found` | Open a new terminal (or run `source ~/.zshrc`) to pick up `~/.local/bin`, or run `~/Applications/my voiceCode.app/Contents/Resources/bin/voice-web`. |
+| macOS: installer says no suitable Python | Install Python from python.org or run `brew install python`; or run the installer with `VOICE_PYTHON=/path/to/python3`. The `/usr/bin/python3` stub is skipped until Command Line Tools are installed. |
+| macOS: “OpenCode was not found” | Install OpenCode (`~/.opencode/bin/opencode`, Homebrew, or on `PATH`), or run the installer/bridge with `VOICE_OPENCODE=/full/path/to/opencode`. |
+| macOS: bridge doesn’t start | Read `~/Library/Application Support/my_voiceCode/server.log`; re-run `platforms/macos/install.sh` if Python moved or was removed. |
+| macOS: app won’t open a file | Only the home folder and the current session’s folder are allowed. `.app` bundles, `.command`, `.pkg` and other non-document types are only shown in Finder by design. |
+| macOS: app doesn’t start at login | Approve **my voiceCode** in System Settings → General → Login Items, then run `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.rco-tech.myvoicecode.plist` or just run `voice-web`. |
+| “Unsupported voice model: gemini-3.8-live” | Android needs OpenCode to offer a Gemini Live model (`opencode api get /api/experimental/voice/models`). A stored Gemini key is not enough when the OpenCode account/workspace policy denies `provider.use` for `google` (only `opencode`/`opencode-go` allowed); allow Google in OpenCode or use a workspace without that restriction. On Windows, macOS and the extension the app automatically tries an available GPT-Live model instead. |
 
 ## Project layout
 
@@ -349,10 +392,11 @@ my_voiceCode/
 │   ├── android/                 # Termux install.sh, scripts/, OpenCode TTS plugin
 │   ├── windows/                 # install.cmd/ps1, uninstall, voice-web commands,
 │   │                            #   bridge_platform.py, OpenCode TTS plugin
+│   ├── macos/                   # install.sh, uninstall.sh, app bundle files,
+│   │                            #   voice-web commands, bridge_platform.py, TTS plugin
 │   ├── browser-extension/       # Edge/Chrome side panel (MV3): manifest,
 │   │                            #   background worker, boot/pairing, build.py
-│   ├── linux/                   # planned
-│   └── macos/                   # planned
+│   └── linux/                   # planned
 ├── docs/                        # GitHub Pages landing page (must stay at the root)
 ├── tests/                       # bridge and app tests
 ├── install.sh                   # Android entry point (runs platforms/android/install.sh)
@@ -378,11 +422,11 @@ my_voiceCode/
 
 ```bash
 # syntax checks (GitHub runs these and the tests for every pull request)
-python -m py_compile shared/bridge/server.py shared/bridge/runner.py platforms/android/bridge_platform.py platforms/windows/bridge_platform.py
+python -m py_compile shared/bridge/server.py shared/bridge/runner.py platforms/android/bridge_platform.py platforms/windows/bridge_platform.py platforms/macos/bridge_platform.py
 node --check shared/web/app.js
 
-# tests (no OpenCode, Gemini or Android needed; the Windows installer tests
-# run on Windows only and use a throwaway profile)
+# tests (no OpenCode, Gemini or Android needed; the Windows/macOS installer tests
+# run on their own OS only and use a throwaway profile/home)
 python -m unittest discover -s tests
 node tests/app.test.mjs
 node tests/extension.test.mjs

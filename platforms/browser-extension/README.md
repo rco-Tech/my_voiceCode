@@ -18,9 +18,10 @@ an unpacked folder with Python (no third-party packages):
 python platforms\browser-extension\build.py
 ```
 
-On Windows the installer (`platforms\windows\install.cmd`) also builds it into
-`%LOCALAPPDATA%\Programs\my_voiceCode\extension` automatically. The generated
-`dist/` folder is ignored by Git.
+On Windows the installer (`platforms\windows\install.cmd`) builds it into
+`%LOCALAPPDATA%\Programs\my_voiceCode\extension`; on macOS `platforms/macos/install.sh`
+builds it into `~/Applications/my voiceCode.app/Contents/Resources/app/extension`.
+The generated `dist/` folder is ignored by Git.
 
 ## Load it (once)
 
@@ -51,7 +52,7 @@ Click the toolbar button to open the side panel.
 ## Control
 
 - **Version badge** — the side panel header shows the extension version next to
-  **my voiceCode** (for example `v48`). It comes from the manifest version, so
+  **my voiceCode** (for example `v49`). It comes from the manifest version, so
   if it doesn't change after updating the extension, reload it at
   `edge://extensions`.
 - **Toolbar icon** — opens the side panel (Chrome/Edge side panel behavior).

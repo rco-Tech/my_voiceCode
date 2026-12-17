@@ -1,4 +1,4 @@
-/* Gemini Live voice client for OpenCode (Android and Windows).
+/* Gemini Live voice client for OpenCode (Android, Windows and macOS).
    Mints an ephemeral session via the local server, then talks to Google directly. */
 (() => {
   "use strict"
@@ -12,7 +12,7 @@
   const OPEN_BLOCKED = "Android did not let Termux open another app. In Android Settings, open Apps → Termux → Appear on top, turn it on, then try again."
 
   // Set by the browser-extension side panel before app.js loads. Null in the
-  // normal PWA (Android and Windows).
+  // normal PWA (Android, Windows and macOS).
   const EXT = window.VOICE_EXTENSION || null
   const apiUrl = (path) => (EXT && EXT.baseUrl ? EXT.baseUrl + path : path)
   async function apiFetch(path, options = {}) {
@@ -56,26 +56,30 @@
   let volPct = 50
   const STORAGE_KEY = "gl-transcript-v1"
   const HINT_TEXT = "Tap Call, allow the microphone, then talk. Ask it to open Google Maps, or ask OpenCode about your project and past chats. It can’t edit code unless you ask it to."
-  const WINDOWS_HINT_TEXT = "Click Call, allow the microphone, then talk. Ask it to open Google Maps, or ask OpenCode about your project and past chats. It can’t edit code unless you ask it to."
+  const DESKTOP_HINT_TEXT = "Click Call, allow the microphone, then talk. Ask it to open Google Maps, or ask OpenCode about your project and past chats. It can’t edit code unless you ask it to."
   let hintText = HINT_TEXT
   let platform = "android"
   let isWindows = false
+  let isDesktop = false
   try {
     const savedPlatform = localStorage.getItem("voice-platform")
     if (savedPlatform) platform = savedPlatform
     else if (/Windows/i.test(navigator.userAgent || "")) platform = "windows"
+    else if (/Macintosh|Mac OS X/i.test(navigator.userAgent || "")) platform = "macos"
   } catch {}
   isWindows = platform === "windows"
+  isDesktop = isWindows || platform === "macos"
   const platformReady = apiFetch("/health")
     .then((response) => (response.ok ? response.json() : {}))
     .then((info) => {
       if (info.platform) platform = String(info.platform)
       isWindows = platform === "windows"
+      isDesktop = isWindows || platform === "macos"
       try { localStorage.setItem("voice-platform", platform) } catch {}
-      if (isWindows) {
-        hintText = WINDOWS_HINT_TEXT
+      if (isDesktop) {
+        hintText = DESKTOP_HINT_TEXT
         const hint = transcriptEl.querySelector(".hint")
-        if (hint) hint.textContent = WINDOWS_HINT_TEXT
+        if (hint) hint.textContent = DESKTOP_HINT_TEXT
       }
     })
     .catch(() => {})
@@ -336,12 +340,12 @@
 
   // Android silently ignores Termux when it opens something over another app
   // without permission, so check that this app really went to the background.
-  // Windows has no such check: the bridge opens the file directly.
+  // Windows and macOS have no such check: the bridge opens the file directly.
   async function openInApp(filePath) {
     await platformReady
     const visible = document.visibilityState === "visible"
     const data = await bridge("/open-file", { path: filePath })
-    if (!isWindows) {
+    if (!isDesktop) {
       for (let waited = 0; visible && document.visibilityState === "visible"; waited += 100) {
         if (waited >= OPEN_WAIT_MS) throw new Error(OPEN_BLOCKED)
         await new Promise((resolve) => setTimeout(resolve, 100))
@@ -656,7 +660,7 @@
     const name = call.name
     const args = call.args || {}
     await platformReady
-    const verb = isWindows ? "click" : "tap"
+    const verb = isDesktop ? "click" : "tap"
     try {
       if (name === "ask_opencode") {
         const request = String(args.request || "").trim()
@@ -754,8 +758,8 @@
             detail = error.message || String(error)
             dbg("open_url error " + detail)
           }
-        } else if (isWindows) {
-          // Windows opens links through the bridge in the default browser.
+        } else if (isDesktop) {
+          // Windows and macOS open links through the bridge in the default browser.
           try {
             const data = await bridge("/open-url", { url })
             opened = true
@@ -797,7 +801,7 @@
             }
           }
         }
-        const success = isWindows
+        const success = isDesktop
           ? (detail || ("Opened " + url + " in the default browser.")) + " If it did not open, click the link in the transcript."
           : "Opened " + url + " in Chrome. If it did not appear in the browser pane, tap the link in the transcript."
         return {
@@ -1133,7 +1137,7 @@
     if (explicitFile && explicitFile[1]) {
       return { name: "open_file", args: { path: stripSpokenEnd(explicitFile[1]) } }
     }
-    const nativePath = raw.match(/(?:[A-Za-z]:[\\/][^\s,;]+|~[\\/][^\s,;]+)/)
+    const nativePath = raw.match(/(?:[A-Za-z]:[\\/][^\s,;]+|~[\\/][^\s,;]+|\/(?:Users|home|Volumes|private|tmp|opt|Applications)\/[^\s,;]+)/)
     if (nativePath && /\bopen\b/i.test(lower)) {
       return { name: "open_file", args: { path: stripSpokenEnd(nativePath[0]) } }
     }
@@ -1202,7 +1206,7 @@
         result: "OpenCode is still working on this. Its result will arrive later as a message.",
         pending: true,
       }), ASK_ANSWER_MS)
-      const approval = "OpenCode needs the user's approval before it can continue. Ask them to check the request on the screen and " + (isWindows ? "click" : "tap") + " Allow or Reject."
+      const approval = "OpenCode needs the user's approval before it can continue. Ask them to check the request on the screen and " + (isDesktop ? "click" : "tap") + " Allow or Reject."
       void followJob(job, () => {
         if (!answer({ result: approval, pending: true }) && inCall()) report(approval)
       }).then((outcome) => {
@@ -1614,7 +1618,7 @@
   })
 
   function openHelperTab() {
-    if (isWindows) return // the helper would only cover the app
+    if (isDesktop) return // the helper would only cover the app
     if (routeWindow && !routeWindow.closed) return
     try {
       const opened = window.open("about:blank", "voiceRoute")
@@ -1713,14 +1717,14 @@
         reconnect(0)
       } else if (event.code === 1000 && !leaving) {
         endCall()
-        showError("Gemini ended the call. " + (isWindows ? "Click" : "Tap") + " Call to start again.")
+        showError("Gemini ended the call. " + (isDesktop ? "Click" : "Tap") + " Call to start again.")
       } else if (reconnectAttempts < 5) {
         reconnectAttempts++
         showError("Connection lost — reconnecting…")
         reconnect(1500)
       } else {
         endCall()
-        showError("Call disconnected (" + event.code + "). " + (isWindows ? "Click" : "Tap") + " Call to retry.")
+        showError("Call disconnected (" + event.code + "). " + (isDesktop ? "Click" : "Tap") + " Call to retry.")
       }
     }
   }
@@ -1756,7 +1760,7 @@
       reconnect(1500)
     } else {
       endCall()
-      showError(reason + ". " + (isWindows ? "Click" : "Tap") + " Call to retry.")
+      showError(reason + ". " + (isDesktop ? "Click" : "Tap") + " Call to retry.")
     }
   }
 
@@ -1871,7 +1875,7 @@
           const why = msg.reason === "expired"
             ? "Voice session ended (time limit)."
             : "Voice session ended."
-          showError(why + " " + (isWindows ? "Click" : "Tap") + " Call to start again.")
+          showError(why + " " + (isDesktop ? "Click" : "Tap") + " Call to start again.")
           setStatus("Error", "error")
         }
       }
@@ -2081,7 +2085,7 @@
       dbg("mic granted")
 
       let engine = "gemini"
-      if (isWindows || EXT) {
+      if (isDesktop || EXT) {
         try {
           const response = await apiFetch("/voice")
           if (response.ok) {
@@ -2114,7 +2118,7 @@
           callBtn.textContent = "📞 Call"
           return
         }
-        showError("Microphone paused — " + (isWindows ? "click" : "tap") + " the page or Call to resume.")
+        showError("Microphone paused — " + (isDesktop ? "click" : "tap") + " the page or Call to resume.")
         setStatus("Paused", "")
         callBtn.disabled = false
         callBtn.textContent = "📞 Call"
@@ -2124,7 +2128,7 @@
       endCall(false)
       showError(
         /failed to fetch|networkerror/i.test(message)
-          ? (isWindows ? "Can’t reach the voice server. Start the bridge and try again." : "Can’t reach the voice server. In Termux, run: voice-web")
+          ? (isDesktop ? "Can’t reach the voice server. Start the bridge and try again." : "Can’t reach the voice server. In Termux, run: voice-web")
           : message,
       )
       setStatus("Error", "error")
@@ -2361,7 +2365,7 @@
   async function refreshSessions() {
     if (!sessionsEl) return
     await platformReady
-    if (!isWindows) return
+    if (!isDesktop) return
     try {
       const res = await apiFetch("/sessions")
       if (!res.ok) return
@@ -2407,7 +2411,7 @@
       const res = await apiFetch("/target")
       if (res.status === 401) {
         target = null
-        targetEl.textContent = isWindows
+        targetEl.textContent = isDesktop
           ? "Not paired — start the bridge again and open its pairing link"
           : "Not paired — in Termux, run: voice-web"
         return
@@ -2433,7 +2437,7 @@
       target = null
       targetEl.textContent = "Target: unknown — can’t reach the bridge"
     } finally {
-      if (isWindows) void refreshSessions()
+      if (isDesktop) void refreshSessions()
     }
   }
 
