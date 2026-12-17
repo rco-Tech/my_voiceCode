@@ -1519,6 +1519,18 @@
     return power > chunk.length * 420 * 420
   }
 
+  function cleanLocalTranscript(raw) {
+    const text = String(raw || "").replace(/\s+/g, " ").trim()
+    if (!text) return ""
+    // Whisper emits bracketed annotations for silence/noise (for example
+    // "[BLANK_AUDIO]"). Never show or route those as spoken commands.
+    const marker = /^[\[(]\s*(?:blank[ _-]?audio|silence|no[ _-]?speech|inaudible|music|noise|sound|applause|laughter|background[ _-]?noise|static|crosstalk)\s*[\])]$/i
+    const tokens = text.split(" ").map((token) => token.replace(/[.,!?;:]+$/, ""))
+    if (tokens.every((token) => marker.test(token))) return ""
+    if (/^[\s.·…♪♫]+$/.test(text)) return ""
+    return text
+  }
+
   function localWavBase64(chunks) {
     let sampleCount = 0
     for (const chunk of chunks) sampleCount += chunk.length
@@ -1726,9 +1738,11 @@
       if (!chunks.length) throw new Error("Local Whisper did not hear a command. Try again.")
       const data = await bridge("/transcribe", { audio: localWavBase64(chunks) })
       if (token !== localVoiceToken) return
-      const text = String(data.text || "").trim()
+      const rawText = String(data.text || "").trim()
+      const text = cleanLocalTranscript(rawText)
       if (!text) {
-        showError("Local Whisper did not hear a command. Try again.")
+        if (rawText) dbg("local transcript ignored: " + rawText.slice(0, 140))
+        else showError("Local Whisper did not hear a command. Try again.")
         return
       }
       dbg("local transcript: " + text.slice(0, 140))

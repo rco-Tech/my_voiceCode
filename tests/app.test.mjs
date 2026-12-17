@@ -798,6 +798,37 @@ test("changing the microphone during Local voice keeps it listening on the new d
   assert.equal(app.openMics(), 0)
 })
 
+test("Local voice ignores Whisper blank-audio markers and keeps listening", async () => {
+  const app = boot({ platform: "windows" })
+  app.transcribe = { ok: true, text: "[BLANK_AUDIO]" }
+  await sleep(10)
+  app.el("local-voice").click()
+  await sleep(20)
+  const loud = new Int16Array(640).fill(2500)
+  const quiet = new Int16Array(640)
+  const speakOnce = () => {
+    for (let i = 0; i < 3; i++) app.mic.port.onmessage({ data: loud.buffer.slice(0) })
+    for (let i = 0; i < 22; i++) app.mic.port.onmessage({ data: quiet.buffer.slice(0) })
+  }
+  speakOnce()
+  await sleep(40)
+  assert.equal(app.transcribeCalls.length, 1)
+  assert.equal(app.requests.some((r) => r.path === "/ask"), false)
+  assert.equal(app.requests.some((r) => r.path === "/desktop"), false)
+  assert.doesNotMatch(app.el("transcript").textContent, /BLANK_AUDIO/)
+  assert.equal(app.el("status").textContent, "Listening (local)…")
+  assert.equal(app.el("local-voice").textContent, "Stop local")
+  // A real command after the ignored marker still works.
+  app.transcribe = { ok: true, text: "open downloads folder" }
+  speakOnce()
+  await sleep(40)
+  assert.equal(app.transcribeCalls.length, 2)
+  assert.deepEqual(app.desktopCalls.at(-1), { action: "open_folder", folder: "downloads" })
+  app.el("local-voice").click()
+  await sleep(10)
+  assert.equal(app.openMics(), 0)
+})
+
 test("Local voice reports when local Whisper is not installed without using the microphone", async () => {
   const app = boot({ platform: "windows" })
   app.whisper = { available: false, kind: "local", reason: "Local Whisper is not installed." }
