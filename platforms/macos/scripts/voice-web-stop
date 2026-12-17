@@ -1,0 +1,42 @@
+#!/bin/bash
+# Stop the detached my voiceCode voice bridge.
+# The saved PID is only stopped when it still belongs to this app's server.
+set -u
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+RESOURCES="$(cd "$SCRIPT_DIR/.." && pwd)"
+APP_DIR="$RESOURCES/app"
+STATE_DIR="$HOME/Library/Application Support/my_voiceCode"
+PID_FILE="$STATE_DIR/server.pid"
+
+if [ ! -f "$PID_FILE" ]; then
+  echo "my voiceCode is not running."
+  exit 0
+fi
+
+PID="$(tr -dc '0-9' < "$PID_FILE" 2>/dev/null || true)"
+STOPPED=0
+if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
+  CMD="$(ps -p "$PID" -o command= 2>/dev/null || true)"
+  case "$CMD" in
+    *"$APP_DIR/server.py"*)
+      kill "$PID" 2>/dev/null || true
+      i=0
+      while [ "$i" -lt 50 ]; do
+        if ! kill -0 "$PID" 2>/dev/null; then break; fi
+        i=$((i + 1))
+        sleep 0.1
+      done
+      if kill -0 "$PID" 2>/dev/null; then
+        kill -9 "$PID" 2>/dev/null || true
+      fi
+      echo "Stopped my voiceCode (pid $PID)."
+      STOPPED=1
+      ;;
+  esac
+fi
+
+rm -f "$PID_FILE"
+if [ "$STOPPED" -ne 1 ]; then
+  echo "my voiceCode was not running (removed a stale pid file)."
+fi
+rm -f "$HOME/.config/opencode/voice-call"

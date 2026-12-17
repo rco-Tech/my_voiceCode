@@ -51,7 +51,17 @@ def load_platform(name):
     return module
 
 
-PLATFORM = load_platform("windows" if sys.platform == "win32" else "android")
+def platform_name(platform=None):
+    """Name of the platform module for sys.platform (or a given value)."""
+    value = sys.platform if platform is None else platform
+    if value.startswith("win"):
+        return "windows"
+    if value == "darwin":
+        return "macos"
+    return "android"
+
+
+PLATFORM = load_platform(platform_name())
 STATE_DIR = Path(PLATFORM.state_dir(ROOT)).expanduser()
 PLATFORM.configure(STATE_DIR)
 PORT = int(os.environ.get("VOICE_PORT", "8787"))

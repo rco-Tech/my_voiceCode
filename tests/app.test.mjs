@@ -287,7 +287,8 @@ test("the target is not looked up while the app is hidden", async () => {
 
 test("overlapping target lookups share one request", async () => {
   const app = boot()
-  await sleep(10)
+  // Wait for the boot lookup to finish; 10 ms can be too short on a slow runner.
+  for (let i = 0; i < 100 && !/demo/.test(app.el("target").textContent); i++) await sleep(5)
   const before = app.lookups()
   app.focus()
   app.focus()
@@ -700,6 +701,62 @@ test("on Windows an unreachable bridge gets Windows advice", async () => {
   await app.call()
   assert.match(app.el("error").textContent, /Start the bridge/)
   assert.doesNotMatch(app.el("error").textContent, /Termux/)
+})
+
+test("on macOS the desktop behavior and session picker match Windows", async () => {
+  const app = boot({ platform: "macos" })
+  app.sessions = {
+    sessions: [
+      { sessionID: "ses_1", title: "One", directory: "/Users/me/one", running: true, chosen: false },
+      { sessionID: "ses_2", title: "Two", directory: "/Users/me/two", running: false, chosen: false },
+    ],
+    chosen: null,
+  }
+  await app.call()
+  assert.equal(app.opens.length, 0) // no helper tab
+  assert.equal(app.el("status").textContent, "Listening")
+  assert.ok(app.requests.some((r) => r.path === "/voice"))
+  const select = app.el("sessions")
+  assert.equal(select.hidden, false)
+  assert.deepEqual(select.children.map((option) => option.value), ["", "ses_1", "ses_2"])
+  const popup = { location: {}, document: null }
+  app.popup = popup
+  app.tool("open_url", { url: "https://example.com" })
+  await sleep(20)
+  assert.equal(app.opens.length, 0)
+  assert.equal(app.requests.filter((r) => r.path === "/open-url").length, 1)
+  const result = app.socket().sent.at(-1).toolResponse.functionResponses[0].response.result
+  assert.match(result, /default browser/)
+  assert.match(result, /click the link/)
+  assert.doesNotMatch(result, /Chrome/)
+  app.socket().receive({ serverContent: { outputTranscription: { text: "Open /Users/me/notes.txt" } } })
+  app.tool("open_file", { path: "~/notes.txt" })
+  await sleep(20)
+  assert.equal(app.socket().sent.at(-1).toolResponse.functionResponses[0].response.result, "Opened a")
+})
+
+test("on macOS GPT-Live is chosen when OpenCode does not offer Gemini", async () => {
+  const app = bootGpt("macos", null)
+  await app.call()
+  assert.equal(app.el("status").textContent, "Listening")
+  const session = app.requests.find((r) => r.path === "/session")
+  assert.equal(session.body.engine, "gpt-live")
+  assert.equal(session.body.browser, undefined)
+  app.el("end").click()
+  await sleep(15)
+})
+
+test("on macOS approval wording says click", async () => {
+  const app = boot({ platform: "macos" })
+  let finish
+  app.ask = () => new Promise((resolve) => { finish = resolve })
+  app.approval = Promise.resolve({ permissions: [{ id: "per_1", action: "shell", resources: ["rm -rf build"], message: null }] })
+  await app.call()
+  app.tool("ask_opencode", { request: "clean" })
+  await sleep(20)
+  assert.match(app.socket().sent.at(-1).toolResponse.functionResponses[0].response.result, /click Allow or Reject/)
+  finish({ text: "cleaned" })
+  await sleep(20)
 })
 
 test("Windows paths are recognised in transcripts", async () => {
